@@ -406,11 +406,7 @@ extension PlaybackController {
         timestamps[station.stationId] = timestamp
         userDefaults.set(timestamps, forKey: UserDefaultsKeys.stationPlayTimestamps)
         
-        if Self.playOnStart {
-            station.play()
-        } else {
-            Self.playOnStart = true
-        }
+        station.play()
         
         station.volume = Double(volume) / 100.0
         postStateChange()

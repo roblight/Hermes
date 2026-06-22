@@ -892,7 +892,6 @@
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
 					"\"$(SRCROOT)\"",
-					"\"$(SRCROOT)/Frameworks\"",
 				);
 				HEADER_SEARCH_PATHS = (
 					"\"$(SRCROOT)\"",
@@ -933,7 +932,6 @@
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
 					"\"$(SRCROOT)\"",
-					"\"$(SRCROOT)/Frameworks\"",
 				);
 				HEADER_SEARCH_PATHS = (
 					"\"$(SRCROOT)\"",

@@ -173,6 +173,27 @@ final class AppStateFactoryTests: XCTestCase {
         )
     }
     
+    /// Test that logout notification resets app state to login
+    func testTest_ResetsStateOnLogoutNotification() async throws {
+        let mockPandora = MockPandora()
+        let appState = AppState.test(pandora: mockPandora)
+
+        appState.isAuthenticated = true
+        appState.currentView = .player
+        appState.stationsViewModel.selectedStationId = "station-1"
+        appState.stationsViewModel.playingStationId = "station-1"
+        appState.stationsViewModel.stations = [Station()]
+
+        NotificationCenter.default.post(name: .pandoraDidLogOut, object: nil)
+        try await Task.sleep(nanoseconds: 50_000_000)
+
+        XCTAssertFalse(appState.isAuthenticated, "Logout should clear authentication")
+        XCTAssertEqual(appState.currentView, .login, "Logout should return to login view")
+        XCTAssertTrue(appState.stationsViewModel.stations.isEmpty, "Logout should clear stations")
+        XCTAssertNil(appState.stationsViewModel.selectedStationId, "Logout should clear selected station")
+        XCTAssertNil(appState.stationsViewModel.playingStationId, "Logout should clear playing station")
+    }
+
     /// Test that test() allows multiple instances with different mocks
     /// **Validates: Requirement 4.3**
     func testTest_AllowsMultipleInstancesWithDifferentMocks() throws {

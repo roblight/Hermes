@@ -92,14 +92,6 @@ import Combine
             object: nil
         )
         
-        // Observe logout
-        center.addObserver(
-            self,
-            selector: #selector(handleLogout(_:)),
-            name: Notification.Name("PandoraDidLogOutNotification"),
-            object: nil
-        )
-        
         // Observe sleep notifications
         NSWorkspace.shared.notificationCenter.addObserver(
             self,
@@ -146,10 +138,6 @@ import Combine
     }
     
     @objc private func handleStreamError(_ notification: Notification) {
-        // Forward to Swift via NotificationCenter publisher
-    }
-    
-    @objc private func handleLogout(_ notification: Notification) {
         // Forward to Swift via NotificationCenter publisher
     }
     

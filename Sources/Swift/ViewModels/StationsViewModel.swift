@@ -65,15 +65,24 @@ final class StationsViewModel {
     @ObservationIgnored
     private let userDefaults: UserDefaults
     @ObservationIgnored
+    private let playStationHandler: (Station) -> Void
+    @ObservationIgnored
     private var cancellables = Set<AnyCancellable>()
     @ObservationIgnored
-    private var hasRestoredLastStation = false
+    private var hasCompletedStartupRestore = false
     
     @MainActor
-    init(pandora: PandoraProtocol? = nil, userDefaults: UserDefaults = .standard) {
+    init(
+        pandora: PandoraProtocol? = nil,
+        userDefaults: UserDefaults = .standard,
+        playStationHandler: ((Station) -> Void)? = nil
+    ) {
         self.pandora = pandora ?? AppState.shared.pandora
         self.userDefaults = userDefaults
-        
+        self.playStationHandler = playStationHandler ?? { station in
+            MinimalAppDelegate.shared?.playbackController?.playStation(station)
+        }
+
         // Configure artwork loader with Pandora instance (cast to PandoraClient for now)
         if let pandoraClient = self.pandora as? PandoraClient {
             artworkLoader.configure(with: pandoraClient)
@@ -83,20 +92,14 @@ final class StationsViewModel {
         
         if self.pandora.isAuthenticated() == true {
             loadStations()
-            // Restore last played station if stations are already available
-            if !stations.isEmpty {
-                restoreLastPlayedStation()
-            }
+            restoreStartupPlaybackState()
         }
     }
     
     private func setupNotificationSubscriptions() {
         NotificationCenter.default.pandoraStationsLoadedPublisher
             .sink { [weak self] in
-                self?.loadStations()
-                self?.isLoading = false
-                self?.isRefreshing = false
-                self?.restoreLastPlayedStation()
+                self?.handleStationsLoaded()
             }
             .store(in: &cancellables)
         
@@ -145,6 +148,13 @@ final class StationsViewModel {
             .store(in: &cancellables)
     }
     
+    private func handleStationsLoaded() {
+        loadStations()
+        isLoading = false
+        isRefreshing = false
+        restoreStartupPlaybackState()
+    }
+
     private func loadStations() {
         guard let objcStations = pandora.stations as? [Station] else { return }
         stations = objcStations
@@ -160,17 +170,23 @@ final class StationsViewModel {
     }
     
     /// Restore and optionally play the last played station
-    private func restoreLastPlayedStation() {
-        guard !hasRestoredLastStation else { return }
-        hasRestoredLastStation = true
+    func restoreStartupPlaybackState() {
+        guard !hasCompletedStartupRestore else { return }
         
         guard let lastStationId = userDefaults.string(forKey: UserDefaultsKeys.lastStation) else {
             print("StationsViewModel: No last station saved")
+            hasCompletedStartupRestore = true
+            return
+        }
+
+        guard !stations.isEmpty else {
+            print("StationsViewModel: Waiting for stations before restoring '\(lastStationId)'")
             return
         }
         
         guard let station = stations.first(where: { $0.id == lastStationId }) else {
             print("StationsViewModel: Last station '\(lastStationId)' not found in stations list")
+            hasCompletedStartupRestore = true
             return
         }
         
@@ -189,6 +205,12 @@ final class StationsViewModel {
             // Just highlight it
             playingStationId = station.id
         }
+
+        hasCompletedStartupRestore = true
+    }
+
+    func resetStartupPlaybackState() {
+        hasCompletedStartupRestore = false
     }
     
     func sortedStations(by order: SortOrder) -> [Station] {
@@ -247,15 +269,8 @@ final class StationsViewModel {
     
     func playStation(_ station: Station) {
         print("StationsViewModel: playStation called for '\(station.name)'")
-        print("StationsViewModel: PlaybackController = \(String(describing: MinimalAppDelegate.shared?.playbackController))")
-        
-        guard let controller = MinimalAppDelegate.shared?.playbackController else {
-            print("StationsViewModel: ERROR - PlaybackController is nil!")
-            return
-        }
-        
-        print("StationsViewModel: Calling controller.playStation() with station")
-        controller.playStation(station)
+        print("StationsViewModel: Sending station to playback handler")
+        playStationHandler(station)
         playingStationId = station.id
         print("StationsViewModel: Set playingStationId to \(station.id)")
     }

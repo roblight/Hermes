@@ -70,10 +70,16 @@ extension StationsViewModel {
     /// ```
     ///
     /// - Returns: A tuple containing the test StationsViewModel and its MockPandora instance
-    static func testInstance() -> (viewModel: StationsViewModel, mockPandora: MockPandora) {
+    static func testInstance(
+        playStationHandler: ((Station) -> Void)? = nil
+    ) -> (viewModel: StationsViewModel, mockPandora: MockPandora) {
         let mock = MockPandora()
         let testDefaults = UserDefaults(suiteName: "com.hermes.tests.\(UUID().uuidString)")!
-        let viewModel = StationsViewModel(pandora: mock, userDefaults: testDefaults)
+        let viewModel = StationsViewModel(
+            pandora: mock,
+            userDefaults: testDefaults,
+            playStationHandler: playStationHandler
+        )
         return (viewModel, mock)
     }
     
@@ -81,11 +87,18 @@ extension StationsViewModel {
     ///
     /// - Parameter stations: Array of stations to pre-populate
     /// - Returns: A tuple containing the test StationsViewModel and its MockPandora instance
-    static func testInstance(withStations stations: [Station]) -> (viewModel: StationsViewModel, mockPandora: MockPandora) {
+    static func testInstance(
+        withStations stations: [Station],
+        playStationHandler: ((Station) -> Void)? = nil
+    ) -> (viewModel: StationsViewModel, mockPandora: MockPandora) {
         let mock = MockPandora()
         mock.mockStations = stations
         let testDefaults = UserDefaults(suiteName: "com.hermes.tests.\(UUID().uuidString)")!
-        let viewModel = StationsViewModel(pandora: mock, userDefaults: testDefaults)
+        let viewModel = StationsViewModel(
+            pandora: mock,
+            userDefaults: testDefaults,
+            playStationHandler: playStationHandler
+        )
         viewModel.stations = stations
         return (viewModel, mock)
     }

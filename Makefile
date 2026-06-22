@@ -4,8 +4,9 @@ XCB           = xcodebuild
 XCPIPE        =
 CONFIGURATION = Debug
 SCHEME        = Hermes
-DERIVED_DATA  = $(shell xcodebuild -project Hermes.xcodeproj -showBuildSettings 2>/dev/null | grep "BUILD_DIR" | head -1 | sed 's/.*= //' | xargs dirname | xargs dirname)
-HERMES        = $(DERIVED_DATA)/Build/Products/$(CONFIGURATION)/Hermes.app/Contents/MacOS/Hermes
+BUILD_DIR     = $(shell xcodebuild -project Hermes.xcodeproj -scheme $(SCHEME) -configuration $(CONFIGURATION) -showBuildSettings 2>/dev/null | awk '/^    BUILD_DIR = / {print $$3; exit}')
+APP           = $(BUILD_DIR)/$(CONFIGURATION)/Hermes.app
+HERMES        = $(APP)/Contents/MacOS/Hermes
 DEBUGGER      = lldb
 
 # Build without custom SYMROOT to avoid SPM issues
@@ -21,7 +22,11 @@ travis: XCPIPE = | xcpretty -f `xcpretty-travis-formatter`
 travis: hermes
 
 run: hermes
-	$(HERMES)
+	open "$(APP)"
+
+dev: clean hermes
+	open "$(APP)"
+	log stream --style compact --predicate 'process == "Hermes"' --info
 
 dbg: hermes
 	$(DEBUGGER) $(HERMES)
@@ -29,7 +34,7 @@ dbg: hermes
 install:
 	$(XCB) $(COMMON_OPTS) -configuration Release -scheme Hermes
 	rm -rf /Applications/Hermes.app
-	cp -a $(DERIVED_DATA)/Build/Products/Release/Hermes.app /Applications/
+	cp -a $(BUILD_DIR)/Release/Hermes.app /Applications/
 
 # Create an archive to share (for beta testing purposes).
 archive: CONFIGURATION = Release
@@ -51,4 +56,4 @@ clean:
 	$(XCB) $(COMMON_OPTS) -scheme $(SCHEME) clean
 	rm -rf ~/Library/Developer/Xcode/DerivedData/Hermes-*
 
-.PHONY: all hermes travis run dbg archive clean install archive upload-release test test-verbose
+.PHONY: all hermes travis run dev dbg archive clean install archive upload-release test test-verbose

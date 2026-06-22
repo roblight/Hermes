@@ -58,14 +58,41 @@ extension NotificationCenter {
     var pandoraErrorPublisher: AnyPublisher<String, Never> {
         publisher(for: .pandoraDidError)
             .receive(on: DispatchQueue.main)
-            .compactMap { notification -> String? in
-                // Pandora.m uses "err" key for error message
-                if let err = notification.userInfo?["err"] as? String {
-                    return err
-                }
-                // Fallback to "error" for any other sources
-                return notification.userInfo?["error"] as? String
-            }
+            .compactMap { $0.hermesErrorMessage }
             .eraseToAnyPublisher()
+    }
+}
+
+extension Notification {
+    /// Extracts the most useful error message from a Hermes notification payload.
+    ///
+    /// Supports string payloads from Pandora.m as well as bridged `Error` / `NSError`
+    /// values from Swift code and test doubles.
+    var hermesErrorMessage: String? {
+        if let message = userInfo?["err"] as? String, !message.isEmpty {
+            return message
+        }
+
+        if let message = userInfo?["error"] as? String, !message.isEmpty {
+            return message
+        }
+
+        if let error = userInfo?["err"] as? NSError {
+            return error.localizedDescription
+        }
+
+        if let error = userInfo?["error"] as? NSError {
+            return error.localizedDescription
+        }
+
+        if let error = userInfo?["err"] as? Error {
+            return error.localizedDescription
+        }
+
+        if let error = userInfo?["error"] as? Error {
+            return error.localizedDescription
+        }
+
+        return nil
     }
 }

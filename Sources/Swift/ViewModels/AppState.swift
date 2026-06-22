@@ -212,6 +212,14 @@ final class AppState {
             }
             .store(in: &cancellables)
         
+        // Logout
+        NotificationCenter.default.publisher(for: .pandoraDidLogOut)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.handleLogout()
+            }
+            .store(in: &cancellables)
+
         // Errors
         NotificationCenter.default.pandoraErrorPublisher
             .sink { [weak self] errorMessage in
@@ -236,6 +244,7 @@ final class AppState {
     
     private func handleStationsLoaded() {
         print("AppState: Stations loaded")
+        stationsViewModel.restoreStartupPlaybackState()
         if currentView == .loading {
             currentView = .player
             print("AppState: Transitioned to .player view")
@@ -247,6 +256,17 @@ final class AppState {
         currentView = .error(message)
     }
     
+    private func handleLogout() {
+        print("AppState: Logout received")
+        isAuthenticated = false
+        currentView = .login
+        stationsViewModel.stations = []
+        stationsViewModel.playingStationId = nil
+        stationsViewModel.selectedStationId = nil
+        stationsViewModel.resetStartupPlaybackState()
+        MinimalAppDelegate.shared?.playbackController?.reset()
+    }
+
     // MARK: - Saved Credentials
     
     private func checkSavedCredentials() {

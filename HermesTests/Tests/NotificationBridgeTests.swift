@@ -165,6 +165,31 @@ final class NotificationBridgeTests: XCTestCase {
         wait(for: [expectation], timeout: 1.0)
         testCancellables.removeAll()
     }
+
+    func testPandoraErrorPublisher_ParsesNSErrorPayload() {
+        let expectation = XCTestExpectation(description: "Error parsed from NSError payload")
+
+        var testCancellables = Set<AnyCancellable>()
+        let expectedMessage = "Network request failed"
+
+        NotificationCenter.default.pandoraErrorPublisher
+            .sink { errorMessage in
+                XCTAssertEqual(errorMessage, expectedMessage)
+                expectation.fulfill()
+            }
+            .store(in: &testCancellables)
+
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(
+                name: Notification.Name("PandoraDidErrorNotification"),
+                object: nil,
+                userInfo: ["error": NSError(domain: NSURLErrorDomain, code: -1009, userInfo: [NSLocalizedDescriptionKey: expectedMessage])]
+            )
+        }
+
+        wait(for: [expectation], timeout: 1.0)
+        testCancellables.removeAll()
+    }
     
     func testPandoraErrorPublisher_IgnoresEmptyUserInfo() {
         let expectation = XCTestExpectation(description: "No error received")

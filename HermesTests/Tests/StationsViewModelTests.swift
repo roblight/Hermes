@@ -229,29 +229,75 @@ final class StationsViewModelTests: XCTestCase {
     
     // MARK: - Last Station Restoration Tests
     
-    func testRestoreLastStation_LoadsFromUserDefaults() {
+    func testRestoreStartupPlaybackState_SelectsSavedStation() {
         let station = createMockStation(name: "Last Played", id: "last123")
         sut.stations = [station]
         testDefaults.set("last123", forKey: UserDefaultsKeys.lastStation)
         
-        if let lastStationId = testDefaults.string(forKey: UserDefaultsKeys.lastStation),
-           sut.stations.contains(where: { $0.id == lastStationId }) {
-            sut.selectedStationId = lastStationId
+        let originalPreference = SettingsManager.shared.playAutomaticallyOnLaunch
+        defer {
+            SettingsManager.shared.playAutomaticallyOnLaunch = originalPreference
         }
+        SettingsManager.shared.playAutomaticallyOnLaunch = false
         
+        sut.restoreStartupPlaybackState()
+
         XCTAssertEqual(sut.selectedStationId, "last123")
+        XCTAssertEqual(sut.playingStationId, "last123", "Should highlight the station in the UI")
     }
-    
-    func testRestoreLastStation_OnlyRunsOnce() {
+
+    func testRestoreStartupPlaybackState_AutoPlaysWhenEnabled() {
+        let station = createMockStation(name: "Last Played", id: "last123")
+        sut.stations = [station]
+        testDefaults.set("last123", forKey: UserDefaultsKeys.lastStation)
+
+        let originalPreference = SettingsManager.shared.playAutomaticallyOnLaunch
+        defer {
+            SettingsManager.shared.playAutomaticallyOnLaunch = originalPreference
+        }
+        SettingsManager.shared.playAutomaticallyOnLaunch = true
+
+        var playedStationId: String?
+        let autoplayVM = StationsViewModel(
+            pandora: mockPandora,
+            userDefaults: testDefaults,
+            playStationHandler: { station in
+                playedStationId = station.stationId
+            }
+        )
+        autoplayVM.stations = [station]
+        autoplayVM.restoreStartupPlaybackState()
+
+        XCTAssertEqual(autoplayVM.selectedStationId, "last123")
+        XCTAssertEqual(autoplayVM.playingStationId, "last123")
+        XCTAssertEqual(playedStationId, "last123")
+    }
+
+    func testRestoreStartupPlaybackState_DoesNotAutoPlayWhenDisabled() {
         let station = createMockStation(name: "Last Played", id: "last123")
         sut.stations = [station]
         testDefaults.set("last123", forKey: UserDefaultsKeys.lastStation)
         
-        NotificationCenter.default.post(name: Notification.Name("hermes.stations"), object: nil)
-        sut.selectedStationId = nil
-        NotificationCenter.default.post(name: Notification.Name("hermes.stations"), object: nil)
-        
-        XCTAssertNil(sut.selectedStationId, "Should only restore once")
+        let originalPreference = SettingsManager.shared.playAutomaticallyOnLaunch
+        defer {
+            SettingsManager.shared.playAutomaticallyOnLaunch = originalPreference
+        }
+        SettingsManager.shared.playAutomaticallyOnLaunch = false
+
+        var didPlay = false
+        let silentVM = StationsViewModel(
+            pandora: mockPandora,
+            userDefaults: testDefaults,
+            playStationHandler: { _ in
+                didPlay = true
+            }
+        )
+        silentVM.stations = [station]
+        silentVM.restoreStartupPlaybackState()
+
+        XCTAssertEqual(silentVM.selectedStationId, "last123")
+        XCTAssertEqual(silentVM.playingStationId, "last123")
+        XCTAssertFalse(didPlay, "Should not call playback when autoplay is disabled")
     }
     
     // MARK: - Edit / Add Station Tests

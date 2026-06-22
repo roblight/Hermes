@@ -416,15 +416,8 @@ final class StationEditViewModel: StationEditViewModelProtocol {
         isSearchingSeeds = false
         isLoading = false
         isSaving = false
-        
-        // Pandora.m uses "err" key for error message
-        if let error = notification.userInfo?["err"] as? String {
-            errorMessage = error
-        } else if let error = notification.userInfo?["error"] as? String {
-            errorMessage = error
-        } else {
-            errorMessage = "An unknown error occurred"
-        }
+
+        errorMessage = notification.hermesErrorMessage ?? "Hermes couldn't complete that action. Please try again."
     }
 }
 
