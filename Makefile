@@ -40,6 +40,7 @@ install:
 archive: CONFIGURATION = Release
 archive: SCHEME = 'Archive Hermes'
 archive: hermes
+	Scripts/repair_release_zip.sh "$(APP)" "$(BUILD_DIR)/$(CONFIGURATION)/Hermes-$$(agvtool mvers -terse1).zip"
 
 # Used to be called 'archive'. Upload Hermes and update the website.
 upload-release: CONFIGURATION = Release
