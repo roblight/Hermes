@@ -248,10 +248,16 @@ final class StationsViewModel {
         return result
     }
     
-    func refreshStations() async {
+    @discardableResult
+    func refreshStations() async -> Bool {
         isRefreshing = true
-        _ = pandora.fetchStations()
-        // isRefreshing will be set to false by the notification handler
+        let started = pandora.fetchStations()
+        if !started {
+            isLoading = false
+            isRefreshing = false
+        }
+        // isRefreshing will be set to false by the notification handler on success.
+        return started
     }
     
     func startRenameStation(_ station: Station) {

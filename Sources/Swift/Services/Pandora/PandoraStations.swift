@@ -23,9 +23,20 @@ extension PandoraClient {
         request.tls = false
         
         request.callback = { [weak self] dict in
-            guard let self = self,
-                  let result = dict["result"] as? [String: Any],
-                  let stationsArray = result["stations"] as? [[String: Any]] else { return }
+            guard let self = self else { return }
+
+            guard let result = dict["result"] as? [String: Any],
+                  let stationsArray = result["stations"] as? [[String: Any]] else {
+                self.postNotification(
+                    "PandoraDidErrorNotification",
+                    object: self,
+                    userInfo: [
+                        "request": request,
+                        "err": "Failed to load stations from Pandora."
+                    ]
+                )
+                return
+            }
             
             for stationDict in stationsArray {
                 let station = self.parseStation(from: stationDict)

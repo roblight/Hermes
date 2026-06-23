@@ -218,6 +218,16 @@ final class StationsViewModelTests: XCTestCase {
         XCTAssertTrue(sut.isRefreshing, "Should be refreshing")
         await task.value
     }
+
+    func testRefreshStations_WhenFetchDoesNotStartClearsRefreshingState() async {
+        mockPandora.fetchStationsResult = false
+
+        let started = await sut.refreshStations()
+
+        XCTAssertFalse(started, "Should report that station loading did not start")
+        XCTAssertFalse(sut.isRefreshing, "Should clear refreshing when fetchStations fails synchronously")
+        XCTAssertFalse(sut.isLoading, "Should clear loading when fetchStations fails synchronously")
+    }
     
     func testRefreshStations_CompletesSuccessfully() async {
         XCTAssertFalse(sut.isRefreshing)

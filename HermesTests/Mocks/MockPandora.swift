@@ -70,6 +70,8 @@ final class MockPandora: NSObject, PandoraProtocol {
     var authenticateResult: Bool = true
     var authenticateError: Error?
     var isAuthenticatedValue: Bool = false
+    var postsAuthenticationNotification: Bool = true
+    var postsPandoraNotifications: Bool = false
     
     // Station management configuration
     var fetchStationsResult: Bool = true
@@ -119,6 +121,26 @@ final class MockPandora: NSObject, PandoraProtocol {
     var stations: [Any]? {
         return mockStations
     }
+
+    private func postLegacyAndPandora(
+        legacyName: String,
+        pandoraName: Notification.Name,
+        object: Any? = nil,
+        userInfo: [AnyHashable: Any]? = nil
+    ) {
+        NotificationCenter.default.post(
+            name: Notification.Name(legacyName),
+            object: object,
+            userInfo: userInfo
+        )
+        if postsPandoraNotifications {
+            NotificationCenter.default.post(
+                name: pandoraName,
+                object: object,
+                userInfo: userInfo
+            )
+        }
+    }
     
     // MARK: - Protocol Implementation - Authentication
     
@@ -126,17 +148,22 @@ final class MockPandora: NSObject, PandoraProtocol {
         calls.append(Call(method: .authenticate(username: user ?? "", password: password ?? ""), timestamp: Date()))
         
         if let error = authenticateError {
-            NotificationCenter.default.post(
-                name: Notification.Name("hermes.error"),
-                object: nil,
-                userInfo: ["error": error.localizedDescription]
+            postLegacyAndPandora(
+                legacyName: "hermes.error",
+                pandoraName: .pandoraDidError,
+                userInfo: ["error": error.localizedDescription, "err": error.localizedDescription]
             )
             return false
         }
         
         if authenticateResult {
             isAuthenticatedValue = true
-            NotificationCenter.default.post(name: Notification.Name("hermes.authenticated"), object: nil)
+            if postsAuthenticationNotification {
+                postLegacyAndPandora(
+                    legacyName: "hermes.authenticated",
+                    pandoraName: .pandoraDidAuthenticate
+                )
+            }
         }
         
         return authenticateResult
@@ -150,7 +177,10 @@ final class MockPandora: NSObject, PandoraProtocol {
     func logout() {
         calls.append(Call(method: .logout, timestamp: Date()))
         isAuthenticatedValue = false
-        NotificationCenter.default.post(name: Notification.Name("hermes.logout"), object: nil)
+        postLegacyAndPandora(
+            legacyName: "hermes.logout",
+            pandoraName: .pandoraDidLogOut
+        )
     }
     
     func logoutNoNotify() {
@@ -164,16 +194,19 @@ final class MockPandora: NSObject, PandoraProtocol {
         calls.append(Call(method: .fetchStations, timestamp: Date()))
         
         if let error = fetchStationsError {
-            NotificationCenter.default.post(
-                name: Notification.Name("hermes.error"),
-                object: nil,
-                userInfo: ["error": error.localizedDescription]
+            postLegacyAndPandora(
+                legacyName: "hermes.error",
+                pandoraName: .pandoraDidError,
+                userInfo: ["error": error.localizedDescription, "err": error.localizedDescription]
             )
             return false
         }
         
         if fetchStationsResult {
-            NotificationCenter.default.post(name: Notification.Name("hermes.stations"), object: nil)
+            postLegacyAndPandora(
+                legacyName: "hermes.stations",
+                pandoraName: .pandoraDidLoadStations
+            )
         }
         
         return fetchStationsResult

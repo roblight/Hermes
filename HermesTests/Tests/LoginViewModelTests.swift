@@ -133,6 +133,78 @@ final class LoginViewModelTests: XCTestCase {
         // Note: Full authentication testing requires integration tests with real Pandora API
         // Unit tests focus on validation logic and state management
     }
+
+    func testAuthenticate_SuccessClearsLoadingState() async throws {
+        sut.username = "user@example.com"
+        sut.password = "password123"
+        mockPandora.authenticateResult = true
+
+        try await sut.authenticate()
+
+        XCTAssertFalse(sut.isLoading, "Successful authentication should clear loading")
+        XCTAssertNil(sut.errorMessage, "Successful authentication should clear errors")
+    }
+
+    func testAuthenticate_SynchronousFailureClearsLoadingState() async throws {
+        sut.username = "user@example.com"
+        sut.password = "password123"
+        mockPandora.authenticateResult = false
+
+        do {
+            try await sut.authenticate()
+            XCTFail("Authentication should fail when Pandora cannot start authentication")
+        } catch {
+            XCTAssertFalse(sut.isLoading, "Failed authentication should clear loading")
+            XCTAssertEqual(sut.errorMessage, "Authentication failed")
+        }
+    }
+
+    func testAuthenticate_TimeoutClearsLoadingState() async throws {
+        sut.username = "user@example.com"
+        sut.password = "password123"
+        sut.authenticationTimeoutSeconds = 0.01
+        mockPandora.authenticateResult = true
+        mockPandora.postsAuthenticationNotification = false
+
+        do {
+            try await sut.authenticate()
+            XCTFail("Authentication should time out when Pandora never posts completion")
+        } catch {
+            XCTAssertFalse(sut.isLoading, "Timed-out authentication should clear loading")
+            XCTAssertEqual(sut.errorMessage, "Timed out while signing in. Please try again.")
+        }
+    }
+
+    func testAuthenticate_CredentialErrorClearsPassword() async throws {
+        sut.username = "user@example.com"
+        sut.password = "wrong-password"
+        mockPandora.authenticateResult = true
+        mockPandora.postsAuthenticationNotification = false
+
+        let task = Task {
+            try await sut.authenticate()
+        }
+
+        try await Task.sleep(nanoseconds: 10_000_000)
+
+        NotificationCenter.default.post(
+            name: Notification.Name("hermes.error"),
+            object: nil,
+            userInfo: [
+                "err": "Invalid username and/or password",
+                "code": invalidPartnerLogin
+            ]
+        )
+
+        do {
+            try await task.value
+            XCTFail("Authentication should fail for explicit credential errors")
+        } catch {
+            XCTAssertFalse(sut.isLoading, "Credential errors should clear loading")
+            XCTAssertEqual(sut.password, "", "Credential errors should clear the password field")
+            XCTAssertEqual(sut.errorMessage, "Invalid username and/or password")
+        }
+    }
     
     func testAuthenticate_SavesCredentials() async throws {
         // Given

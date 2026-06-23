@@ -114,6 +114,12 @@ final class AppState {
     
     @ObservationIgnored
     private var cancellables = Set<AnyCancellable>()
+
+    @ObservationIgnored
+    private var loadingTimeoutTask: Task<Void, Never>?
+
+    @ObservationIgnored
+    var loadingTimeoutSeconds: TimeInterval = 30
     
     // MARK: - Factory Methods
     
@@ -231,19 +237,31 @@ final class AppState {
     // MARK: - Event Handlers
     
     private func handleAuthentication() {
+        guard currentView == .loading || (currentView == .login && loginViewModel.isLoading) else {
+            print("AppState: Ignoring stale authentication notification while currentView is \(currentView)")
+            return
+        }
+
         print("AppState: Authentication successful")
+        loginViewModel.handleAuthenticationSuccess()
         isAuthenticated = true
-        currentView = .loading
+        enterLoadingState(reason: "fetching stations after authentication")
         print("AppState: Set currentView to .loading, fetching stations...")
         
         // Fetch stations after authentication
-        Task {
-            await stationsViewModel.refreshStations()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+
+            let started = await stationsViewModel.refreshStations()
+            if !started {
+                handleError("Failed to start loading stations.")
+            }
         }
     }
     
     private func handleStationsLoaded() {
         print("AppState: Stations loaded")
+        cancelLoadingTimeout()
         stationsViewModel.restoreStartupPlaybackState()
         if currentView == .loading {
             currentView = .player
@@ -253,11 +271,29 @@ final class AppState {
     
     private func handleError(_ message: String) {
         print("AppState: Error - \(message)")
+        if loginViewModel.isLoading {
+            loginViewModel.handleAuthenticationError(message)
+        }
+        if currentView == .login {
+            loginViewModel.handleAuthenticationError(message)
+            return
+        }
+        cancelLoadingTimeout()
         currentView = .error(message)
+    }
+
+    func handleAuthenticationFailure(_ message: String) {
+        print("AppState: Authentication failed - \(message)")
+        cancelLoadingTimeout()
+        loginViewModel.handleAuthenticationError(message)
+        isAuthenticated = false
+        currentView = .login
     }
     
     private func handleLogout() {
         print("AppState: Logout received")
+        cancelLoadingTimeout()
+        loginViewModel.handleAuthenticationSuccess()
         isAuthenticated = false
         currentView = .login
         stationsViewModel.stations = []
@@ -274,12 +310,18 @@ final class AppState {
            let password = try? KeychainManager.shared.retrievePassword(username: username),
            !username.isEmpty && !password.isEmpty {
             print("AppState: Found saved credentials, auto-authenticating")
-            currentView = .loading
+            enterLoadingState(reason: "auto-authenticating saved credentials")
             loginViewModel.username = username
             loginViewModel.password = password
             
-            Task {
-                try? await loginViewModel.authenticate()
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+
+                do {
+                    try await loginViewModel.authenticate()
+                } catch {
+                    handleAuthenticationFailure(error.localizedDescription)
+                }
             }
         } else {
             print("AppState: No saved credentials, showing login")
@@ -307,13 +349,48 @@ final class AppState {
             if !isAuthenticated {
                 currentView = .login
             } else {
-                currentView = .loading
+                enterLoadingState(reason: "retrying station load")
                 Task {
-                    await stationsViewModel.refreshStations()
+                    let started = await stationsViewModel.refreshStations()
+                    if !started {
+                        handleError("Failed to start loading stations.")
+                    }
                 }
             }
         default:
             break
         }
+    }
+
+    func enterLoadingState(reason: String) {
+        currentView = .loading
+        startLoadingTimeout(reason: reason)
+    }
+
+    private func startLoadingTimeout(reason: String) {
+        cancelLoadingTimeout()
+
+        let timeout = loadingTimeoutSeconds
+        guard timeout > 0 else { return }
+
+        loadingTimeoutTask = Task { [weak self] in
+            let nanoseconds = UInt64(timeout * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: nanoseconds)
+            guard !Task.isCancelled else { return }
+
+            await MainActor.run { [weak self] in
+                guard let self,
+                      self.currentView == .loading else {
+                    return
+                }
+
+                self.handleError("Timed out while \(reason). Please try again.")
+            }
+        }
+    }
+
+    private func cancelLoadingTimeout() {
+        loadingTimeoutTask?.cancel()
+        loadingTimeoutTask = nil
     }
 }

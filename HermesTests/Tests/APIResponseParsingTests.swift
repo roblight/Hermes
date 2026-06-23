@@ -24,6 +24,52 @@ final class APIResponseParsingTests: XCTestCase {
         pandoraClient = nil
         super.tearDown()
     }
+
+    // MARK: - Retry Accounting Tests
+
+    func testAuthRequestsDoNotResetRetryCounter() {
+        let partnerLogin = PandoraRequest()
+        partnerLogin.method = "auth.partnerLogin"
+
+        let userLogin = PandoraRequest()
+        userLogin.method = "auth.userLogin"
+
+        XCTAssertFalse(pandoraClient.shouldResetRetryCounter(afterSuccessful: partnerLogin))
+        XCTAssertFalse(pandoraClient.shouldResetRetryCounter(afterSuccessful: userLogin))
+    }
+
+    func testNonAuthRequestsResetRetryCounter() {
+        let stationList = PandoraRequest()
+        stationList.method = "user.getStationList"
+
+        XCTAssertTrue(pandoraClient.shouldResetRetryCounter(afterSuccessful: stationList))
+    }
+
+    func testAuthFailuresDoNotRetryAuthRequests() {
+        let partnerLogin = PandoraRequest()
+        partnerLogin.method = "auth.partnerLogin"
+
+        let userLogin = PandoraRequest()
+        userLogin.method = "auth.userLogin"
+
+        XCTAssertFalse(pandoraClient.shouldRetryAuthFailure(code: invalidSyncTime, for: partnerLogin))
+        XCTAssertFalse(pandoraClient.shouldRetryAuthFailure(code: invalidAuthToken, for: partnerLogin))
+        XCTAssertFalse(pandoraClient.shouldRetryAuthFailure(code: invalidSyncTime, for: userLogin))
+        XCTAssertFalse(pandoraClient.shouldRetryAuthFailure(code: invalidAuthToken, for: userLogin))
+    }
+
+    func testNonAuthFailuresRetryAuthWhenWithinLimit() {
+        let stationList = PandoraRequest()
+        stationList.method = "user.getStationList"
+
+        pandoraClient.retries = 0
+        XCTAssertTrue(pandoraClient.shouldRetryAuthFailure(code: invalidSyncTime, for: stationList))
+        XCTAssertTrue(pandoraClient.shouldRetryAuthFailure(code: invalidAuthToken, for: stationList))
+
+        pandoraClient.retries = 3
+        XCTAssertFalse(pandoraClient.shouldRetryAuthFailure(code: invalidSyncTime, for: stationList))
+        XCTAssertFalse(pandoraClient.shouldRetryAuthFailure(code: invalidAuthToken, for: stationList))
+    }
     
     // MARK: - Property 2: API Response Parsing Correctness
     //

@@ -31,7 +31,10 @@ extension PandoraClient {
                 self.postNotification("PandoraDidAuthenticateNotification")
             } else if let req = req {
                 NSLog("Retrying request...")
-                guard let newRequest = req.copy() as? PandoraRequest else { return }
+                guard let newRequest = req.copy() as? PandoraRequest else {
+                    self.postAuthenticationError("Failed to retry Pandora request after authentication.")
+                    return
+                }
                 
                 // Update the request dictionary with new User Auth Token & Sync Time
                 var updatedRequest = newRequest.request
@@ -72,11 +75,21 @@ extension PandoraClient {
         loginRequest.authToken = partnerAuthToken ?? ""
         
         loginRequest.callback = { [weak self] respDict in
-            guard let self = self,
-                  let result = respDict["result"] as? [String: Any] else { return }
+            guard let self = self else { return }
+
+            guard let result = respDict["result"] as? [String: Any] else {
+                self.postAuthenticationError("Pandora login response was missing user data.")
+                return
+            }
             
             self.userAuthToken = result["userAuthToken"] as? String
             self.userId = result["userId"] as? String
+
+            guard self.userAuthToken?.isEmpty == false,
+                  self.userId?.isEmpty == false else {
+                self.postAuthenticationError("Pandora login response was missing authentication tokens.")
+                return
+            }
             
             if let subscriberStatus = result["isSubscriber"] as? NSNumber {
                 self.cachedSubscriberStatus = subscriberStatus
@@ -93,7 +106,9 @@ extension PandoraClient {
                 NSLog("Subscriber detected, re-logging-in...")
                 self.device = PandoraDevice.desktop.toDictionary()
                 self.logoutNoNotify()
-                _ = self.doUserLogin(username: username, password: password, callback: callback)
+                if !self.doUserLogin(username: username, password: password, callback: callback) {
+                    self.postAuthenticationError("Failed to re-authenticate Pandora subscriber account.")
+                }
                 return
             }
             
@@ -123,14 +138,22 @@ extension PandoraClient {
         request.encrypted = false
         
         request.callback = { [weak self] dict in
-            guard let self = self,
-                  let result = dict["result"] as? [String: Any] else {
+            guard let self = self else { return }
+
+            guard let result = dict["result"] as? [String: Any] else {
                 NSLog("Partner login callback: No result in response")
+                self.postAuthenticationError("Pandora partner login response was missing data.")
                 return
             }
             
             self.partnerAuthToken = result["partnerAuthToken"] as? String
             self.partnerId = result["partnerId"] as? String
+
+            guard self.partnerAuthToken?.isEmpty == false,
+                  self.partnerId?.isEmpty == false else {
+                self.postAuthenticationError("Pandora partner login response was missing authentication tokens.")
+                return
+            }
             
             NSLog("Partner login: partnerId=\(self.partnerId ?? "nil"), partnerAuthToken=\(self.partnerAuthToken ?? "nil")")
             
@@ -148,12 +171,25 @@ extension PandoraClient {
                     }
                 }
             }
+
+            guard self.syncTime > 0 else {
+                self.postAuthenticationError("Pandora partner login response had an invalid sync time.")
+                return
+            }
             
             NSLog("Partner login: startTime set to \(self.currentTime)")
             callback()
         }
         
         return sendRequest(request)
+    }
+
+    internal func postAuthenticationError(_ message: String) {
+        postNotification(
+            "PandoraDidErrorNotification",
+            object: self,
+            userInfo: ["err": message]
+        )
     }
     
     /// Log out and clear all state

@@ -106,14 +106,16 @@ extension PandoraClient {
             
             // If no error, invoke the callback
             if errorMessage == nil, let dict = dict {
-                self.retries = 0 // Reset retry counter on success
+                if self.shouldResetRetryCounter(afterSuccessful: request) {
+                    self.retries = 0
+                }
                 request.callback?(dict)
                 return
             }
             
             // Check for auth token expiration - automatically re-authenticate and retry
             if let code = pandoraCode {
-                if (code == invalidAuthToken || code == invalidSyncTime) && self.retries < 3 {
+                if self.shouldRetryAuthFailure(code: code, for: request) {
                     self.retries += 1
                     NSLog("Auth token expired (code \(code)), re-authenticating (attempt \(self.retries))...")
                     
@@ -148,6 +150,23 @@ extension PandoraClient {
         }
         
         return true
+    }
+
+    internal func shouldResetRetryCounter(afterSuccessful request: PandoraRequest) -> Bool {
+        request.method != "auth.partnerLogin" && request.method != "auth.userLogin"
+    }
+
+    internal func shouldRetryAuthFailure(code: Int, for request: PandoraRequest) -> Bool {
+        guard code == invalidAuthToken || code == invalidSyncTime else {
+            return false
+        }
+
+        guard request.method != "auth.partnerLogin",
+              request.method != "auth.userLogin" else {
+            return false
+        }
+
+        return retries < 3
     }
     
     // MARK: - Search

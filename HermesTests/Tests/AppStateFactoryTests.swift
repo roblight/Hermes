@@ -377,7 +377,55 @@ final class AppStateFactoryTests: XCTestCase {
             "test() should use the provided mock even when configured for failure"
         )
     }
-    
+
+    /// Test that failed authentication does not leave the app stuck on loading
+    func testAuthenticationFailure_ReturnsToLoginInsteadOfLoading() throws {
+        let mockPandora = MockPandora()
+        let appState = AppState.test(pandora: mockPandora)
+
+        appState.isAuthenticated = false
+        appState.currentView = .loading
+
+        appState.handleAuthenticationFailure("Authentication failed")
+
+        XCTAssertFalse(appState.isAuthenticated, "Failed auth should not mark the user authenticated")
+        XCTAssertEqual(appState.currentView, .login, "Failed auth should return to login")
+        XCTAssertEqual(appState.loginViewModel.errorMessage, "Authentication failed")
+    }
+
+    /// Test that loading cannot spin forever if Pandora callbacks do not complete
+    func testLoadingTimeout_ShowsErrorInsteadOfSpinning() async throws {
+        let mockPandora = MockPandora()
+        let appState = AppState.test(pandora: mockPandora)
+
+        appState.loadingTimeoutSeconds = 0.01
+        appState.enterLoadingState(reason: "testing")
+
+        try await Task.sleep(nanoseconds: 100_000_000)
+
+        XCTAssertEqual(
+            appState.currentView,
+            .error("Timed out while testing. Please try again."),
+            "Loading timeout should exit the spinner state"
+        )
+    }
+
+    /// Test that late auth callbacks from timed-out attempts cannot reopen loading
+    func testStaleAuthenticationNotification_WhenNotAuthenticatingIsIgnored() async throws {
+        let mockPandora = MockPandora()
+        let appState = AppState.test(pandora: mockPandora)
+
+        appState.currentView = .login
+        appState.isAuthenticated = false
+        appState.loginViewModel.isLoading = false
+
+        NotificationCenter.default.post(name: .pandoraDidAuthenticate, object: nil)
+        try await Task.sleep(nanoseconds: 50_000_000)
+
+        XCTAssertFalse(appState.isAuthenticated, "Stale auth notification should not authenticate the app")
+        XCTAssertEqual(appState.currentView, .login, "Stale auth notification should not reopen loading")
+    }
+
     /// Test that test() works with mock that has pre-configured stations
     /// **Validates: Requirement 4.3**
     func testTest_WorksWithMockWithPreConfiguredStations() throws {

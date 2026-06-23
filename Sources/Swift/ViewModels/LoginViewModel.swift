@@ -56,6 +56,9 @@ final class LoginViewModel {
     /// Set to false during testing to prevent test data from polluting real storage.
     @ObservationIgnored
     private let persistCredentials: Bool
+
+    @ObservationIgnored
+    var authenticationTimeoutSeconds: TimeInterval = 30
     
     // MARK: - Computed Properties
     
@@ -89,34 +92,170 @@ final class LoginViewModel {
     
     func authenticate() async throws {
         guard canSubmit else { return }
+
+        let submittedUsername = username
+        let submittedPassword = password
         
         isLoading = true
         errorMessage = nil
         
-        // Save credentials only in production mode.
-        // When persistCredentials is false (test mode), skip real storage
-        // to prevent test data from polluting UserDefaults and Keychain.
-        if persistCredentials {
-            UserDefaults.standard.set(username, forKey: UserDefaultsKeys.username)
-            try? KeychainManager.shared.saveCredentials(username: username, password: password)
-        }
-        
-        // Use the synchronous protocol method
-        let success = pandora.authenticate(username, password: password, request: nil)
-        
-        if !success {
+        do {
+            try await waitForAuthentication(username: submittedUsername, password: submittedPassword)
+
+            // Persist only after Pandora has confirmed authentication.
+            if persistCredentials {
+                UserDefaults.standard.set(submittedUsername, forKey: UserDefaultsKeys.username)
+                try? KeychainManager.shared.saveCredentials(username: submittedUsername, password: submittedPassword)
+            }
+
+            handleAuthenticationSuccess()
+        } catch {
+            if shouldClearCredentials(after: error) {
+                if persistCredentials {
+                    clearPersistedCredentials(username: submittedUsername)
+                }
+                password = ""
+            }
             isLoading = false
-            errorMessage = "Authentication failed"
-            throw LoginError.authenticationFailed
+            errorMessage = error.localizedDescription
+            throw error
         }
-        
-        // Wait for authentication notification or error
-        // The isLoading flag will be cleared by notification handlers in AppState
+    }
+
+    func handleAuthenticationSuccess() {
+        isLoading = false
+        errorMessage = nil
+    }
+
+    func handleAuthenticationError(_ message: String) {
+        isLoading = false
+        errorMessage = message
+    }
+
+    private func waitForAuthentication(username: String, password: String) async throws {
+        try await withCheckedThrowingContinuation { continuation in
+            let waiter = LoginAuthenticationWaiter(continuation: continuation)
+            waiter.start(timeout: authenticationTimeoutSeconds) {
+                pandora.authenticate(username, password: password, request: nil)
+            }
+        }
+    }
+
+    private func shouldClearCredentials(after error: Error) -> Bool {
+        guard case let LoginError.authenticationError(_, code) = error else {
+            return false
+        }
+
+        return code == invalidPartnerLogin ||
+            code == invalidUsername ||
+            code == invalidPassword
+    }
+
+    private func clearPersistedCredentials(username: String) {
+        UserDefaults.standard.removeObject(forKey: UserDefaultsKeys.username)
+        try? KeychainManager.shared.deleteCredentials(username: username)
     }
     
     // MARK: - Error Types
     
-    enum LoginError: Error {
+    enum LoginError: LocalizedError {
         case authenticationFailed
+        case authenticationTimedOut
+        case authenticationError(message: String, code: Int?)
+
+        var errorDescription: String? {
+            switch self {
+            case .authenticationFailed:
+                return "Authentication failed"
+            case .authenticationTimedOut:
+                return "Timed out while signing in. Please try again."
+            case .authenticationError(let message, _):
+                return message
+            }
+        }
+    }
+}
+
+@MainActor
+private final class LoginAuthenticationWaiter {
+    private var continuation: CheckedContinuation<Void, Error>?
+    private var successObservers: [NSObjectProtocol] = []
+    private var errorObservers: [NSObjectProtocol] = []
+    private var timeoutTask: Task<Void, Never>?
+
+    init(continuation: CheckedContinuation<Void, Error>) {
+        self.continuation = continuation
+    }
+
+    func start(timeout: TimeInterval, authenticate: () -> Bool) {
+        for name in [Notification.Name.pandoraDidAuthenticate, Notification.Name("hermes.authenticated")] {
+            let observer = NotificationCenter.default.addObserver(
+                forName: name,
+                object: nil,
+                queue: .main
+            ) { [self] _ in
+                Task { @MainActor [self] in
+                    self.finish(.success(()))
+                }
+            }
+            successObservers.append(observer)
+        }
+
+        for name in [Notification.Name.pandoraDidError, Notification.Name("hermes.error")] {
+            let observer = NotificationCenter.default.addObserver(
+                forName: name,
+                object: nil,
+                queue: .main
+            ) { [self] notification in
+                let code = notification.userInfo?["code"] as? Int
+                let message = notification.hermesErrorMessage ??
+                    code.flatMap(PandoraError.message(for:)) ??
+                    "Authentication failed"
+                Task { @MainActor [self] in
+                    self.finish(.failure(LoginViewModel.LoginError.authenticationError(message: message, code: code)))
+                }
+            }
+            errorObservers.append(observer)
+        }
+
+        if timeout > 0 {
+            timeoutTask = Task { [self] in
+                let nanoseconds = UInt64(timeout * 1_000_000_000)
+                try? await Task.sleep(nanoseconds: nanoseconds)
+                guard !Task.isCancelled else { return }
+                self.finish(.failure(LoginViewModel.LoginError.authenticationTimedOut))
+            }
+        }
+
+        if !authenticate() {
+            finish(.failure(LoginViewModel.LoginError.authenticationFailed))
+        }
+    }
+
+    private func finish(_ result: Result<Void, Error>) {
+        guard let continuation else { return }
+        self.continuation = nil
+        removeObservers()
+        timeoutTask?.cancel()
+        timeoutTask = nil
+
+        switch result {
+        case .success:
+            continuation.resume()
+        case .failure(let error):
+            continuation.resume(throwing: error)
+        }
+    }
+
+    private func removeObservers() {
+        for observer in successObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        successObservers.removeAll()
+
+        for observer in errorObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        errorObservers.removeAll()
     }
 }

@@ -36,7 +36,9 @@ struct StationsListView: View {
             onEdit: viewModel.editStation,
             onRename: viewModel.startRenameStation,
             onDelete: viewModel.confirmDeleteStation,
-            onRefresh: viewModel.refreshStations
+            onRefresh: {
+                await viewModel.refreshStations()
+            }
         )
         .confirmationDialog(
             "Delete Station",
