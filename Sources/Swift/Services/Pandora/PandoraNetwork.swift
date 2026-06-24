@@ -6,6 +6,9 @@
 //
 
 import Foundation
+import OSLog
+
+private let networkLogger = Logger(subsystem: "com.alexcrichton.Hermes", category: "pandora-network")
 
 // MARK: - PandoraNetwork
 
@@ -56,24 +59,29 @@ extension PandoraClient {
         }
         
         // Build URL
+        // Use strict query-value encoding: + and = must be percent-encoded so base64 tokens
+        // in auth_token are not misread by Pandora's server (+ decoded as space, = as separator).
+        var queryValueAllowed = CharacterSet.urlQueryAllowed
+        queryValueAllowed.remove(charactersIn: "+&=?/")
         let scheme = request.tls ? "https" : "http"
-        let authToken = request.authToken.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        let authToken = request.authToken.addingPercentEncoding(withAllowedCharacters: queryValueAllowed) ?? ""
         let urlString = "\(scheme)://\(apiHost)\(pandoraAPIPath)?method=\(request.method)&partner_id=\(request.partnerId)&auth_token=\(authToken)&user_id=\(request.userId)"
-        
-        NSLog("\(urlString)")
-        
+
+        networkLogger.info("Sending request: method=\(request.method, privacy: .public)")
+
         guard let url = URL(string: urlString) else { return false }
-        
+
         // Prepare the request
         var urlRequest = URLRequest(url: url)
         urlRequest.httpMethod = "POST"
         urlRequest.addValue("application/json", forHTTPHeaderField: "Content-Type")
-        
-        // Create the body
-        guard let jsonData = try? JSONSerialization.data(withJSONObject: request.request, options: []) else {
+
+        // Create the body — use withoutEscapingSlashes so tokens containing '/' are
+        // sent as literal '/' rather than '\/' in the JSON, which Pandora's parser rejects.
+        guard let jsonData = try? JSONSerialization.data(withJSONObject: request.request, options: [.withoutEscapingSlashes]) else {
             return false
         }
-        
+
         if request.encrypted {
             guard let encryptedData = encryptData(jsonData) else { return false }
             urlRequest.httpBody = encryptedData
@@ -101,6 +109,7 @@ extension PandoraClient {
                 if let stat = dict["stat"] as? String, stat == "fail" {
                     errorMessage = dict["message"] as? String
                     pandoraCode = dict["code"] as? Int
+                    networkLogger.error("Pandora API error: method=\(request.method, privacy: .public) code=\(pandoraCode ?? -1, privacy: .public) message=\(errorMessage ?? "unknown", privacy: .public)")
                 }
             }
             

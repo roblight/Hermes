@@ -6,6 +6,9 @@
 //
 
 import Foundation
+import OSLog
+
+private let authLogger = Logger(subsystem: "com.alexcrichton.Hermes", category: "pandora-auth")
 
 // MARK: - PandoraAuth
 
@@ -54,6 +57,7 @@ extension PandoraClient {
     
     /// Perform user login
     internal func doUserLogin(username: String, password: String, callback: @escaping ([String: Any]) -> Void) -> Bool {
+        authLogger.info("Starting user login: username=\(username, privacy: .public)")
         if partnerId == nil {
             // Get partner ID then reinvoke this method
             return doPartnerLogin { [weak self] in
@@ -78,12 +82,13 @@ extension PandoraClient {
             guard let self = self else { return }
 
             guard let result = respDict["result"] as? [String: Any] else {
+                authLogger.error("User login: response missing 'result' key")
                 self.postAuthenticationError("Pandora login response was missing user data.")
                 return
             }
             
-            self.userAuthToken = result["userAuthToken"] as? String
-            self.userId = result["userId"] as? String
+            self.userAuthToken = (result["userAuthToken"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.userId = (result["userId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
 
             guard self.userAuthToken?.isEmpty == false,
                   self.userId?.isEmpty == false else {
@@ -112,6 +117,7 @@ extension PandoraClient {
                 return
             }
             
+            authLogger.info("User login succeeded: username=\(username, privacy: .public)")
             NSLog("Logged in as \(username).")
             callback(respDict)
         }
@@ -121,6 +127,7 @@ extension PandoraClient {
     
     /// Perform partner login to get sync time and partner auth token
     internal func doPartnerLogin(callback: @escaping () -> Void) -> Bool {
+        authLogger.info("Starting partner login...")
         NSLog("Getting partner ID...")
         startTime = UInt64(currentTime)
         
@@ -146,15 +153,17 @@ extension PandoraClient {
                 return
             }
             
-            self.partnerAuthToken = result["partnerAuthToken"] as? String
-            self.partnerId = result["partnerId"] as? String
+            self.partnerAuthToken = (result["partnerAuthToken"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.partnerId = (result["partnerId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
 
             guard self.partnerAuthToken?.isEmpty == false,
                   self.partnerId?.isEmpty == false else {
+                authLogger.error("Partner login missing tokens: partnerId=\(self.partnerId ?? "nil", privacy: .public) hasToken=\(self.partnerAuthToken?.isEmpty == false, privacy: .public)")
                 self.postAuthenticationError("Pandora partner login response was missing authentication tokens.")
                 return
             }
-            
+
+            authLogger.info("Partner login succeeded: partnerId=\(self.partnerId ?? "nil", privacy: .public)")
             NSLog("Partner login: partnerId=\(self.partnerId ?? "nil"), partnerAuthToken=\(self.partnerAuthToken ?? "nil")")
             
             if let syncTimeString = result["syncTime"] as? String,
@@ -173,10 +182,12 @@ extension PandoraClient {
             }
 
             guard self.syncTime > 0 else {
+                authLogger.error("Partner login: invalid sync time (syncTime=0 after parsing)")
                 self.postAuthenticationError("Pandora partner login response had an invalid sync time.")
                 return
             }
-            
+
+            authLogger.info("Partner login: syncTime=\(self.syncTime, privacy: .public) startTime=\(self.currentTime, privacy: .public)")
             NSLog("Partner login: startTime set to \(self.currentTime)")
             callback()
         }

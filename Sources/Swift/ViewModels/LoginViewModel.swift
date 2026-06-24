@@ -146,7 +146,11 @@ final class LoginViewModel {
             return false
         }
 
-        return code == invalidPartnerLogin ||
+        // 1001 (invalidAuthToken) also indicates a credential rejection in the context
+        // of auth.userLogin — Pandora uses it when the username/password combination
+        // is wrong, not just for expired session tokens.
+        return code == invalidAuthToken ||
+            code == invalidPartnerLogin ||
             code == invalidUsername ||
             code == invalidPassword
     }
