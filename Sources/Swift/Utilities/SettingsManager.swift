@@ -17,6 +17,7 @@ final class SettingsManager: NSObject, ObservableObject {
     @AppStorage("statusBarIcon") var showStatusBarIcon = false
     @AppStorage("dockIconAlbumArt") var showAlbumArtInDock = false
     @AppStorage("albumArtPlayPause") var showPlayPauseOverArt = false
+    @AppStorage("albumArtClickOpensPreview") var albumArtClickOpensPreview = true
     @AppStorage("alwaysOnTop") var alwaysOnTop = false
     @AppStorage("statusBarShowSongTitle") var showSongInMenuBar = false
     @AppStorage("statusBarShowArtist") var showArtistInMenuBar = false

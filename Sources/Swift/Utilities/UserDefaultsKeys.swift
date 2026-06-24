@@ -103,6 +103,9 @@ struct UserDefaultsKeys {
     
     /// Whether to enable play/pause on album art click
     static let albumArtPlayPause = "albumArtPlayPause"
+
+    /// Whether clicking album art opens the full-size preview window
+    static let albumArtClickOpensPreview = "albumArtClickOpensPreview"
     
     /// Whether to show status bar icon
     static let statusBarIcon = "statusBarIcon"

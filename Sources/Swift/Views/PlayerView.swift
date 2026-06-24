@@ -51,7 +51,11 @@ struct PlayerView<ViewModel: PlayerViewModelProtocol & Observable>: View {
         AlbumArtworkView(
           song: song,
           artworkImage: viewModel.artworkImage,
-          onTap: { openWindow(id: WindowID.artworkPreview) }
+          onTap: {
+            if SettingsManager.shared.albumArtClickOpensPreview {
+              openWindow(id: WindowID.artworkPreview)
+            }
+          }
         )
         .ignoresSafeArea()
 

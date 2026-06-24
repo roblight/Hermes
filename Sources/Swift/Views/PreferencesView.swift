@@ -132,6 +132,13 @@ struct GeneralPreferencesView: View {
             }
             .groupBoxStyle(ModernGroupBoxStyle())
             
+            // Album Art
+            GroupBox("Album Art") {
+                Toggle("Open full-size preview when clicked", isOn: $settings.albumArtClickOpensPreview)
+                    .help("Click on the album art in the main window to open a full-size preview")
+            }
+            .groupBoxStyle(ModernGroupBoxStyle())
+
             // Window Behavior
             GroupBox("Window") {
                 Toggle("Keep Hermes on top of other windows", isOn: $settings.alwaysOnTop)
