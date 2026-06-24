@@ -42,6 +42,7 @@ struct PlayerView<ViewModel: PlayerViewModelProtocol & Observable>: View {
   @Bindable var viewModel: ViewModel
   @State private var isHovering = false
   @Environment(\.openWindow) private var openWindow
+  @AppStorage(UserDefaultsKeys.albumArtClickOpensPreview) private var albumArtClickOpensPreview = true
 
   // MARK: - Body
   
@@ -52,7 +53,7 @@ struct PlayerView<ViewModel: PlayerViewModelProtocol & Observable>: View {
           song: song,
           artworkImage: viewModel.artworkImage,
           onTap: {
-            if SettingsManager.shared.albumArtClickOpensPreview {
+            if albumArtClickOpensPreview {
               openWindow(id: WindowID.artworkPreview)
             }
           }
