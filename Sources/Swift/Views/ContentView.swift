@@ -21,7 +21,8 @@ struct ContentView: View {
     
     @Environment(\.openSettings) private var openSettings
     @Environment(\.openWindow) private var openWindow
-    
+    @AppStorage(UserDefaultsKeys.albumArtClickOpensPreview) private var albumArtClickOpensPreview = true
+
     private let sidebarToggleWidth: CGFloat = 500
     
     // MARK: - Initialization
@@ -64,7 +65,7 @@ struct ContentView: View {
                     AlbumArtworkView(
                         song: song,
                         artworkImage: playerViewModel.artworkImage,
-                        onTap: { openWindow(id: WindowID.artworkPreview) }
+                        onTap: { if albumArtClickOpensPreview { openWindow(id: WindowID.artworkPreview) } }
                     )
                 }
                 .ignoresSafeArea()
@@ -85,7 +86,7 @@ struct ContentView: View {
                     } detail: {
                         PlayerControlsView(
                             viewModel: playerViewModel,
-                            onBackgroundTap: { openWindow(id: WindowID.artworkPreview) }
+                            onBackgroundTap: { if albumArtClickOpensPreview { openWindow(id: WindowID.artworkPreview) } }
                         )
                         .navigationTitle("")
                         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
