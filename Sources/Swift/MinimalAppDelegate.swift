@@ -15,9 +15,10 @@ import Combine
 @objc class MinimalAppDelegate: NSObject, NSApplicationDelegate {
     
     // MARK: - Properties
-    
+
     private var cancellables = Set<AnyCancellable>()
-    
+    private var spaceKeyMonitor: Any?
+
     // Expose controllers for Swift access
     @objc static var shared: MinimalAppDelegate?
     private(set) var playbackController: PlaybackController?
@@ -61,9 +62,15 @@ import Combine
         
         // Check for updates in the background if the user has enabled automatic checks.
         UpdateChecker.shared.checkForUpdatesIfNeeded()
+
+        // Install space bar → play/pause monitor (window-local only, requires key window focus)
+        installSpaceKeyMonitor()
     }
-    
+
     func applicationWillTerminate(_ notification: Notification) {
+        if let monitor = spaceKeyMonitor {
+            NSEvent.removeMonitor(monitor)
+        }
         // Save state before terminating
         saveState()
     }
@@ -209,6 +216,23 @@ import Combine
     
     func setupMediaKeys() {
         // Media keys are handled by MediaKeyHandler in AppState
+    }
+
+    private func installSpaceKeyMonitor() {
+        spaceKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard event.keyCode == 49,
+                  event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty
+            else { return event }
+
+            MainActor.assumeIsolated {
+                let appState = AppState.shared
+                guard appState.currentView == .player else { return }
+                if let firstResponder = NSApp.keyWindow?.firstResponder,
+                   firstResponder is NSText { return }
+                appState.playerViewModel.playPause()
+            }
+            return nil
+        }
     }
     
     private func preparePlayback() {
