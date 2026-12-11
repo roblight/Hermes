@@ -390,7 +390,7 @@ struct AppStateFactoryTests {
         #expect(contentView.contains(".opacity(controlsOpacity)"))
         #expect(contentView.contains(".frame(width: 30, height: 24)"))
         #expect(contentView.contains("RoundedRectangle(cornerRadius: 12, style: .continuous)"))
-        #expect(contentView.contains("Color.orange"))
+        #expect(contentView.contains("Color.accentColor"))
     }
 
     @Test("Content view removes sidebar toggle controls")
