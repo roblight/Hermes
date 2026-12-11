@@ -59,18 +59,26 @@ import AppKit
     
     // MARK: - Initialization
     
-    private override init() {
+    private convenience override init() {
         // Configure URLCache with reasonable limits
         let memoryCapacity = 50 * 1024 * 1024  // 50 MB
         let diskCapacity = 100 * 1024 * 1024   // 100 MB
-        self.cache = URLCache(memoryCapacity: memoryCapacity, diskCapacity: diskCapacity)
-        
+        let cache = URLCache(memoryCapacity: memoryCapacity, diskCapacity: diskCapacity)
+
         // Configure URLSession with cache
         let config = URLSessionConfiguration.default
-        config.urlCache = self.cache
+        config.urlCache = cache
         config.requestCachePolicy = .returnCacheDataElseLoad
-        self.session = URLSession(configuration: config)
-        
+
+        self.init(session: URLSession(configuration: config), cache: cache)
+    }
+
+    /// Creates a cache backed by the given session and URL cache.
+    ///
+    /// The app uses `shared`; tests pass a session whose requests never leave the machine.
+    init(session: URLSession, cache: URLCache) {
+        self.session = session
+        self.cache = cache
         super.init()
     }
     

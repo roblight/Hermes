@@ -10,17 +10,54 @@
 import XCTest
 @testable import Hermes
 
+/// Answers every http(s) request locally so these tests never reach the network.
+/// Hosts named in the tests get the error a real network would give; everything
+/// else gets a 404 with a non-image body.
+private final class OfflineImageURLProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool {
+        guard let scheme = request.url?.scheme?.lowercased() else { return false }
+        return scheme == "http" || scheme == "https"
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        switch url.host {
+        case "localhost":
+            client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
+        case let host? where host.contains("does-not-exist"):
+            client?.urlProtocol(self, didFailWithError: URLError(.cannotFindHost))
+        default:
+            let response = HTTPURLResponse(url: url, statusCode: 404, httpVersion: "HTTP/1.1", headerFields: nil)!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data("Not Found".utf8))
+            client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+
+    override func stopLoading() {}
+}
+
 final class ImageCacheTests: XCTestCase {
-    
+
     // MARK: - Properties
-    
+
     private var imageCache: ImageCache!
-    
+
     // MARK: - Test Lifecycle
-    
+
     override func setUp() {
         super.setUp()
-        imageCache = ImageCache.shared
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [OfflineImageURLProtocol.self]
+        imageCache = ImageCache(
+            session: URLSession(configuration: config),
+            cache: URLCache(memoryCapacity: 1024 * 1024, diskCapacity: 0)
+        )
         // Clear cache before each test
         imageCache.clearCache()
     }
@@ -231,7 +268,7 @@ final class ImageCacheTests: XCTestCase {
     
     /// Test all public API methods are accessible
     func testPublicAPIAccessibility() async throws {
-        let cache = ImageCache.shared
+        let cache = imageCache!
         
         // Test async URL method
         _ = await cache.loadImage(from: URL(string: "http://example.com/test.png")!)
