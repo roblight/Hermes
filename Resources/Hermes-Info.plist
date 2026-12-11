@@ -41,5 +41,7 @@
 		<true/>
 		<key>OSAScriptingDefinition</key>
 		<string>Hermes.sdef</string>
+	<key>HermesAppGroupIdentifier</key>
+	<string>$(TeamIdentifierPrefix)com.alexcrichton.hermes</string>
 	</dict>
 </plist>

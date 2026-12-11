@@ -6,7 +6,18 @@
 import Foundation
 
 enum NowPlayingWidgetConfiguration {
-    static let appGroupIdentifier = "4D22XL743H.com.alexcrichton.hermes"
+    /// Shared container for the app and the widget. The team prefix comes from the
+    /// signing team at build time (`HermesAppGroupIdentifier` in Info.plist), so
+    /// builds signed by any developer's own team can share data with their widget.
+    static let appGroupIdentifier: String = {
+        let fallback = "4D22XL743H.com.alexcrichton.hermes"
+        guard let value = Bundle.main.object(forInfoDictionaryKey: "HermesAppGroupIdentifier") as? String,
+              !value.isEmpty,
+              !value.contains("$(") else {
+            return fallback
+        }
+        return value
+    }()
     static let kind = "HermesNowPlayingWidget"
     static let playbackControlKind = "HermesPlaybackControl"
     static let snapshotFilename = "now-playing.json"

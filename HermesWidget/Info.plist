@@ -21,5 +21,7 @@
 		<key>NSExtensionPointIdentifier</key>
 		<string>com.apple.widgetkit-extension</string>
 	</dict>
+	<key>HermesAppGroupIdentifier</key>
+	<string>$(TeamIdentifierPrefix)com.alexcrichton.hermes</string>
 </dict>
 </plist>
