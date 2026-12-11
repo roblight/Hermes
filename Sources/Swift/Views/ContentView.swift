@@ -216,7 +216,7 @@ private struct SidebarTitlebarButtons: View {
                 .frame(width: 30, height: 24)
                 .background {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(isSelected ? Color.orange : Color.black.opacity(0.28))
+                        .fill(isSelected ? Color.accentColor : Color.black.opacity(0.28))
                 }
                 .accessibilityLabel(selection.title)
         }
