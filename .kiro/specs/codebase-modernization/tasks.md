@@ -247,7 +247,8 @@ The plan follows a phased approach:
 
 ### Phase 3: Complete Modernization (2-3 months)
 
-- [x] 13. Split AudioStreamer.swift (1910 lines)
+- [ ] 13. Split AudioStreamer.swift (currently 1,281 lines)
+  - Reconciled 2026-09-17 after merge commit `cfdb46a`: the chosen decomposition is state + buffer/output + decoder + error. `AudioStreamBuffer.swift` contains the planned AudioQueue output layer as well as buffer management, so no separate `AudioStreamOutput.swift` is required. Items 13.2 through 13.5 are complete; items 13.6 and 13.7 and this parent remain open.
   - [x] 13.1 Extract AudioStreamState
     - Create `Sources/Swift/Services/Audio/AudioStreamState.swift`
     - Move state management code (~150 lines)
@@ -264,24 +265,26 @@ The plan follows a phased approach:
     - _Requirements: 7.2_
   
   - [x] 13.4 Extract AudioStreamOutput
-    - Create `Sources/Swift/Services/Audio/AudioStreamOutput.swift`
-    - Move audio output code (~150 lines)
+    - Satisfied by `AudioStreamBuffer.swift`, which owns the default-output-device callback, AudioQueue output/property callbacks, queue creation and device setup, buffer sizing/allocation, magic-cookie setup, enqueue/completion accounting, cached replay, and queue-running handler
+    - The risk-bounded split deliberately kept this tightly coupled output and buffer lifecycle together rather than creating `AudioStreamOutput.swift`
     - _Requirements: 7.2_
   
   - [x] 13.5 Extract AudioStreamError
-    - Create `Sources/Swift/Services/Audio/AudioStreamError.swift`
-    - Move error types (~100 lines)
+    - `Sources/Swift/Services/Audio/AudioStreamError.swift` contains the extracted error types (235 lines)
     - _Requirements: 7.2_
   
-  - [x] 13.6 Refactor core AudioStreamer
-    - Keep core streaming engine (~300 lines)
-    - Update to use extracted components
-    - Add MARK comments for organization
+  - [ ] 13.6 Refactor core AudioStreamer
+    - Superseded 2026-09-17: the earlier "keep core streaming engine (~300 lines)" target assumed separate state, buffer, decoder, output, and error files. The adopted split is state (103 lines), combined buffer/output (483 lines), decoder (267 lines), and error (235 lines), while `AudioStreamer.swift` remains 1,281 lines; item 13.6 and its parent remain open against the responsibility-based criteria below.
+    - Preserve the extracted ownership boundaries: `AudioStreamBuffer.swift` continues to own the combined AudioQueue buffer/output lifecycle, and `AudioStreamDecoder.swift` continues to own AudioFileStream setup, callbacks, property handling, and packet delivery.
+    - Keep callback context and queue ownership explicit: each C callback recovers its intended context, and crossings onto `streamQueue` or `bufferQueue` remain visible and attributable at the call site.
+    - Document `AudioStreamer` as the coordinator that still owns the public contract, shared mutable state, lifecycle and controls, seeking and progress, state/error teardown, timeout/reconnect policy, and URLSession delegates.
+    - Accept a new component only when it owns the state and behavior it moves behind an explicit boundary and a before/after dependency inventory demonstrates reduced coupling; same-type extension files or other line-only relocation do not satisfy this criterion.
+    - Require live playback evidence tracked by item 13.7 for any ownership change that touches C callbacks, queue boundaries, AudioQueue lifecycle, URLSession delivery, or seeking; compilation and unit tests alone do not complete this item.
     - _Requirements: 7.2, 7.5_
   
-  - [x] 13.7 Verify AudioStreamer tests still pass
-    - Run all AudioStreamer tests
-    - Verify functionality unchanged
+  - [ ] 13.7 Verify AudioStreamer tests still pass
+    - Exact `make` and exact `make test` passed on the extraction branch and merged `master`; the final suite reported 416 passed and 0 failed
+    - Complete playback verification remains open: the preserved runtime logs cover automatic station restoration, pause/resume, skip, and continued playback, but do not prove a station change or the normal natural-end callback path
     - _Requirements: 7.5_
 
 - [x] 14. Split PandoraClient.swift (1597 lines)
@@ -452,10 +455,11 @@ The plan follows a phased approach:
     - Ensure comments add value
     - _Requirements: 24.1, 24.2, 24.3, 24.4, 24.5_
 
-- [x] 22. Phase 3 Final Checkpoint
+- [ ] 22. Phase 3 Final Checkpoint
   - Run full test suite and verify all tests pass
   - Verify code coverage meets 90% for Swift code
-  - Verify no files exceed 800 lines
+  - Reconciled 2026-09-17: the earlier physical "no files exceed 800 lines" check is a trigger for Requirement 7.1's logical-split evaluation, not sufficient evidence by itself. This checkpoint remains open until every large file is divided into manageable, responsibility-based components as required by Requirement 27.2; same-type extension files or line-only relocation do not satisfy it.
+  - Large-file work remains OPEN: `Sources/Swift/Services/Audio/AudioStreamer.swift` is 1,281 lines and is governed by item 13.6's responsibility-based criteria; `Sources/Swift/Services/PlaybackController.swift` is 895 lines and still requires its own evaluation and any resulting responsibility-reducing split.
   - Verify no compilation warnings
   - Generate DocC documentation
   - Run performance benchmarks
@@ -470,7 +474,7 @@ The plan follows a phased approach:
 - Checkpoints ensure incremental validation at phase boundaries
 - Property tests validate universal correctness properties with minimum 100 iterations
 - Unit tests validate specific examples, edge cases, and error conditions
-- All tests use Swift Testing framework with @Test attributes
+- Swift Testing migration is incomplete: 23 files in `HermesTests/Tests/` still import XCTest as of 2026-09-16. The remaining migration is tracked separately by Project Agent task `xctest-to-swift-testing`.
 - File splitting maintains all existing functionality and tests
 - Component extraction follows single-responsibility principle
 - Threading optimization ensures responsive UI

@@ -24,7 +24,9 @@ final class HistoryViewModelTests: XCTestCase {
         // Create HistoryViewModel directly - it doesn't depend on Pandora
         // The AppState.shared singleton has test detection that skips credential checking
         // when running in a test environment (XCTestSessionIdentifier or XCTest class present)
-        sut = HistoryViewModel()
+        sut = HistoryViewModel(
+            saveStateURL: tempDirectory.appendingPathComponent("history.savestate")
+        )
     }
     
     override func tearDown() async throws {
@@ -122,6 +124,47 @@ final class HistoryViewModelTests: XCTestCase {
         XCTAssertTrue(success, "Save should return success")
         XCTAssertEqual(sut.historyItems.count, 1, "History should contain the song")
     }
+
+    func testSaveHistory_IsolatedFromCompatibilityFixture() async throws {
+        let compatibilityHistoryURL = tempDirectory
+            .appendingPathComponent("compatibility")
+            .appendingPathComponent("history.savestate")
+        let compatibilityFixtureURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/history-prechange.savestate")
+        try FileManager.default.createDirectory(
+            at: compatibilityHistoryURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try Data(contentsOf: compatibilityFixtureURL).write(to: compatibilityHistoryURL)
+
+        let compatibilityHistory = HistoryViewModel(saveStateURL: compatibilityHistoryURL)
+        try await waitUntil {
+            compatibilityHistory.historyItems.map(\.title) == [
+                "Historical Song Two",
+                "Historical Song One"
+            ]
+        }
+
+        let isolatedHistoryLoaded = expectation(
+            description: "isolated history reader finishes loading"
+        )
+        sut = HistoryViewModel(
+            saveStateURL: tempDirectory
+                .appendingPathComponent("isolated")
+                .appendingPathComponent("history.savestate"),
+            onHistoryLoadCompleted: {
+                isolatedHistoryLoaded.fulfill()
+            }
+        )
+        await fulfillment(of: [isolatedHistoryLoaded], timeout: 1)
+        XCTAssertTrue(sut.historyItems.isEmpty, "Isolated reader should not load fixture history")
+
+        sut.addToHistory(createMockSong(title: "Test Song"))
+
+        XCTAssertEqual(sut.historyItems.count, 1, "History should contain only this test's song")
+    }
     
     func testSaveAndLoad_PreservesHistory() {
         // Given
@@ -189,7 +232,9 @@ final class HistoryViewModelTests: XCTestCase {
         sut.clearHistory()
         
         // Then - Create new view model to verify empty state persisted
-        let newViewModel = HistoryViewModel()
+        let newViewModel = HistoryViewModel(
+            saveStateURL: tempDirectory.appendingPathComponent("history.savestate")
+        )
         XCTAssertEqual(newViewModel.historyItems.count, 0, "Cleared state should persist")
     }
     
@@ -308,5 +353,20 @@ final class HistoryViewModelTests: XCTestCase {
         song.artistUrl = artistUrl.isEmpty ? nil : artistUrl
         song.albumUrl = albumUrl.isEmpty ? nil : albumUrl
         return song
+    }
+
+    private func waitUntil(
+        timeout: TimeInterval = 2,
+        condition: @escaping @MainActor () -> Bool
+    ) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() {
+                return
+            }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+
+        XCTFail("Timed out waiting for history to load")
     }
 }

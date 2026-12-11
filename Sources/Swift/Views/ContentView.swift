@@ -24,6 +24,10 @@ struct ContentView: View {
     @AppStorage(UserDefaultsKeys.albumArtClickOpensPreview) private var albumArtClickOpensPreview = true
 
     private let sidebarToggleWidth: CGFloat = 500
+    // A regular AppKit toolbar button measures 30x23 points and a regular
+    // segmented control measures 27x24 points on macOS 26.
+    private let titlebarButtonsLeadingInset: CGFloat = 88
+    private let titlebarButtonsTopInset: CGFloat = 4
     
     // MARK: - Initialization
     
@@ -37,14 +41,31 @@ struct ContentView: View {
     var body: some View {
         Group {
             switch appState.currentView {
+            case .checking:
+                CredentialCheckingView()
             case .login:
-                LoginView(viewModel: appState.loginViewModel)
+                LoginView(
+                    viewModel: appState.loginViewModel,
+                    onRetrySavedCredentials: appState.retrySavedCredentials
+                )
             case .loading:
                 LoadingView()
             case .player:
                 playerView
             case .error(let message):
                 ErrorView(errorMessage: message, onRetry: { appState.retry() })
+            }
+        }
+        .overlay(alignment: .top) {
+            if let message = appState.loginViewModel.credentialPersistenceErrorMessage {
+                Text(message)
+                    .font(.caption)
+                    .multilineTextAlignment(.center)
+                    .padding(10)
+                    .background(.orange.opacity(0.9))
+                    .foregroundColor(.black)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .padding()
             }
         }
         .onAppear {
@@ -78,10 +99,11 @@ struct ContentView: View {
                 ZStack {
                     NavigationSplitView(columnVisibility: $columnVisibility) {
                         SidebarView(
+                            appState: appState,
                             stationsViewModel: appState.stationsViewModel,
-                            historyViewModel: appState.historyViewModel,
-                            columnVisibility: $columnVisibility
+                            historyViewModel: appState.historyViewModel
                         )
+                        .toolbar(removing: .sidebarToggle)
                         .navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 300 - 8 * 2)
                     } detail: {
                         PlayerControlsView(
@@ -96,25 +118,45 @@ struct ContentView: View {
                     .allowsHitTesting(controlsVisible)
                     
                     errorOverlay
+
+                    // The hidden-titlebar window does not render principal toolbar
+                    // items. Keep these fixed in its titlebar area so they cannot
+                    // move into the toolbar overflow menu at compact widths.
+                    SidebarTitlebarButtons(appState: appState)
+                        .fixedSize()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .padding(.leading, titlebarButtonsLeadingInset)
+                        .padding(.top, titlebarButtonsTopInset)
+                        .opacity(controlsOpacity)
+                        .allowsHitTesting(controlsVisible)
+                        .zIndex(1)
                 }
                 .onChange(of: isWindowTooNarrow) { _, tooNarrow in
                     if tooNarrow {
-                        withAnimation { columnVisibility = .detailOnly }
+                        appState.isSidebarVisible = false
                     } else if !settingsManager.userCollapsedSidebar {
-                        withAnimation { columnVisibility = .all }
+                        appState.isSidebarVisible = true
                     }
                 }
                 .onChange(of: columnVisibility) { oldValue, newValue in
                     guard !isWindowTooNarrow else { return }
                     if oldValue != newValue {
                         settingsManager.userCollapsedSidebar = (newValue == .detailOnly)
+                        appState.isSidebarVisible = (newValue != .detailOnly)
+                    }
+                }
+                .onChange(of: appState.isSidebarVisible) { _, isSidebarVisible in
+                    withAnimation {
+                        columnVisibility = isSidebarVisible ? .all : .detailOnly
                     }
                 }
                 .onAppear {
                     if isWindowTooNarrow {
                         columnVisibility = .detailOnly
+                        appState.isSidebarVisible = false
                     } else {
-                        columnVisibility = settingsManager.userCollapsedSidebar ? .detailOnly : .all
+                        appState.isSidebarVisible = !settingsManager.userCollapsedSidebar
+                        columnVisibility = appState.isSidebarVisible ? .all : .detailOnly
                     }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                         hasCompletedInitialLoad = true
@@ -152,6 +194,37 @@ struct ContentView: View {
     }
 }
 
+private struct SidebarTitlebarButtons: View {
+    @Bindable var appState: AppState
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(SidebarSelection.allCases) { selection in
+                button(for: selection)
+            }
+        }
+    }
+
+    private func button(for selection: SidebarSelection) -> some View {
+        let isSelected = appState.selectedSidebar == selection
+
+        return Button {
+            appState.selectSidebar(selection)
+        } label: {
+            Image(systemName: selection.systemImage)
+                .foregroundStyle(isSelected ? Color.white : Color.primary)
+                .frame(width: 30, height: 24)
+                .background {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(isSelected ? Color.orange : Color.black.opacity(0.28))
+                }
+                .accessibilityLabel(selection.title)
+        }
+        .buttonStyle(.plain)
+        .help(selection.title)
+    }
+}
+
 // MARK: - Loading View
 
 private struct LoadingView: View {
@@ -160,6 +233,17 @@ private struct LoadingView: View {
             ProgressView()
                 .scaleEffect(1.5)
             Text("Loading...")
+                .foregroundColor(.secondary)
+        }
+    }
+}
+
+private struct CredentialCheckingView: View {
+    var body: some View {
+        VStack(spacing: 20) {
+            ProgressView()
+                .scaleEffect(1.5)
+            Text("Checking saved credentials...")
                 .foregroundColor(.secondary)
         }
     }

@@ -40,10 +40,17 @@
 			<enumerator name="playing" code="play" description="Player is playing"/>
 			<enumerator name="paused" code="paus" description="Player is paused"/>
 		</enumeration>
+		<enumeration name="interface modes" code="eimd" description="Hermes application presentation modes.">
+			<enumerator name="windowed" code="wind" description="Hermes is running as a regular windowed application."/>
+			<enumerator name="menu bar" code="mbar" description="Hermes is running as a menu-bar accessory application."/>
+		</enumeration>
 		<!-- Properties available -->
 		<class name="application" code="capp" description="The Pandora player.">
 			<cocoa class="NSApplication"/>
 			<element type="station" access="r"/>
+			<element type="history entry" access="r">
+				<cocoa key="historyEntries"/>
+			</element>
 			<property name="playback volume" code="cvol" description="The current playback volume (0–100)." type="integer">
 				<cocoa key="volume"/>
 			</property>
@@ -52,6 +59,10 @@
 			<property name="current song duration" code="pdur" description="The duration (length) of the current song, in seconds." type="real" access="r"/>
 			<property name="current station" code="pstn" description="The currently selected Pandora station." type="station"/>
 			<property name="current song" code="psng" description="The currently playing (or paused) Pandora song." type="song" access="r"/>
+			<property name="station count" code="stct" description="The number of stations currently loaded by Hermes." type="integer" access="r"/>
+			<property name="history entry count" code="hcnt" description="The number of entries currently shown in the History list." type="integer" access="r"/>
+			<property name="interface mode" code="uimd" description="Whether Hermes is currently windowed or running as a menu-bar accessory." type="interface modes" access="r"/>
+			<property name="main window exists" code="mwex" description="Whether Hermes has created its primary application window." type="boolean" access="r"/>
 		</class>
 		<class name="song" code="ctra" description="A Pandora song (track).">
 			<cocoa class="Song"/>
@@ -64,8 +75,12 @@
 			<property name="rating" code="prat" description="The song’s numeric rating (1 if liked, -1 if disliked, 0 otherwise)." type="integer" access="r">
 				<cocoa key="nrating"/>
 			</property>
-			<property name="album URL" code="alur" description="A Pandora URL for more information on the album." type="text" access="r"/>
-			<property name="artist URL" code="arur" description="A Pandora URL for more information on the artist." type="text" access="r"/>
+			<property name="album URL" code="alur" description="A Pandora URL for more information on the album." type="text" access="r">
+				<cocoa key="albumUrl"/>
+			</property>
+			<property name="artist URL" code="arur" description="A Pandora URL for more information on the artist." type="text" access="r">
+				<cocoa key="artistUrl"/>
+			</property>
 			<property name="track URL" code="tiur" description="A Pandora URL for more information on the track." type="text" access="r">
 				<cocoa key="titleUrl"/>
 			</property>
@@ -73,7 +88,22 @@
 		<class name="station" code="csta" description="A Pandora station.">
 			<cocoa class="Station"/>
 			<property name="name" code="pnam" description="The station’s name." type="text" access="r"/>
-			<property name="station ID" code="pid " description="The station’s ID." type="text" access="r"/>
+			<property name="station ID" code="pid " description="The station’s ID." type="text" access="r">
+				<cocoa key="stationId"/>
+			</property>
+			<property name="is shared" code="shrd" description="Whether this station belongs to another Pandora user and cannot accept feedback." type="boolean" access="r">
+				<cocoa key="isShared"/>
+			</property>
+		</class>
+		<class name="history entry" code="hien" description="An immutable snapshot of a song shown in Hermes’s History list.">
+			<cocoa class="HistoryEntry"/>
+			<property name="title" code="ptit" description="The song’s title." type="text" access="r"/>
+			<property name="artist" code="part" description="The song’s artist." type="text" access="r"/>
+			<property name="album" code="palb" description="The song’s album." type="text" access="r"/>
+			<property name="station ID" code="hsid" description="The Pandora station ID associated with this history entry." type="text" access="r">
+				<cocoa key="stationID"/>
+			</property>
+			<property name="rating" code="prat" description="The song rating captured for this history entry." type="integer" access="r"/>
 		</class>
 		<!-- Playback commands -->
 		<command name="playpause" code="HeRMplpa" description="Play the current song if it is paused; pause the current song if it is playing.">
@@ -113,6 +143,16 @@
 		</command>
 		<command name="unmute" code="HeRMumut" description="Restores the volume to the level prior to muting.">
 			<cocoa class="UnmuteCommand"/>
+		</command>
+		<!-- Automation inspection and window commands -->
+		<command name="select station" code="HeRMsele" description="Select a station and begin playback according to the current playback settings.">
+			<cocoa class="SelectStationCommand"/>
+			<direct-parameter description="The station to select." type="station"/>
+			<result description="true when Hermes accepted the station selection." type="boolean"/>
+		</command>
+		<command name="reveal main window" code="HeRMrevl" description="Bring Hermes’s primary window to the foreground.">
+			<cocoa class="RevealMainWindowCommand"/>
+			<result description="true when Hermes revealed an existing primary window." type="boolean"/>
 		</command>
 	</suite>
 </dictionary>

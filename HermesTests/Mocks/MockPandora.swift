@@ -63,6 +63,12 @@ final class MockPandora: NSObject, PandoraProtocol {
     
     /// Array of all recorded calls in chronological order
     private(set) var calls: [Call] = []
+    private let notificationCenter: NotificationCenter
+
+    init(notificationCenter: NotificationCenter = .default) {
+        self.notificationCenter = notificationCenter
+        super.init()
+    }
     
     // MARK: - Configurable Behavior
     
@@ -126,15 +132,16 @@ final class MockPandora: NSObject, PandoraProtocol {
         legacyName: String,
         pandoraName: Notification.Name,
         object: Any? = nil,
-        userInfo: [AnyHashable: Any]? = nil
+        userInfo: [AnyHashable: Any]? = nil,
+        center: NotificationCenter = .default
     ) {
-        NotificationCenter.default.post(
+        center.post(
             name: Notification.Name(legacyName),
             object: object,
             userInfo: userInfo
         )
         if postsPandoraNotifications {
-            NotificationCenter.default.post(
+            center.post(
                 name: pandoraName,
                 object: object,
                 userInfo: userInfo
@@ -205,7 +212,8 @@ final class MockPandora: NSObject, PandoraProtocol {
         if fetchStationsResult {
             postLegacyAndPandora(
                 legacyName: "hermes.stations",
-                pandoraName: .pandoraDidLoadStations
+                pandoraName: .pandoraDidLoadStations,
+                center: notificationCenter
             )
         }
         

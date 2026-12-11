@@ -35,7 +35,12 @@ import Combine
         
         // Create PlaybackController
         print("MinimalAppDelegate: Creating PlaybackController...")
-        playbackController = PlaybackController()
+        playbackController = PlaybackController(
+            nowPlayingSnapshotStore: TestProcessDetection.isRunningTests
+                ? nil
+                : NowPlayingSnapshotStore.appGroupStore()
+        )
+        WidgetPlaybackCommandRouter.setHandler(self)
         print("MinimalAppDelegate: PlaybackController created = \(String(describing: playbackController))")
         
         // Initialize the controller (sets up notification observers, media keys, etc.)
@@ -71,6 +76,7 @@ import Combine
         if let monitor = spaceKeyMonitor {
             NSEvent.removeMonitor(monitor)
         }
+        WidgetPlaybackCommandRouter.setHandler(nil)
         // Save state before terminating
         saveState()
     }
@@ -206,6 +212,10 @@ import Combine
             UserDefaultsKeys.enabledProxy: 0,
             UserDefaultsKeys.proxyAudio: false,
             UserDefaultsKeys.audioQuality: 1, // Medium quality
+            UserDefaultsKeys.pauseOnScreensaverStart: true,
+            UserDefaultsKeys.playOnScreensaverStop: false,
+            UserDefaultsKeys.pauseOnScreenLock: true,
+            UserDefaultsKeys.playOnScreenUnlock: false,
             UserDefaultsKeys.openDrawer: 0, // Stations
             UserDefaultsKeys.historySidebarWidth: 150,
             UserDefaultsKeys.sidebarWidth: 130
@@ -297,5 +307,11 @@ import Combine
     @objc func window() -> NSWindow? {
         // Return nil - SwiftUI manages windows
         return nil
+    }
+}
+
+extension MinimalAppDelegate: WidgetPlaybackCommandHandling {
+    func handleWidgetPlaybackCommand(_ command: WidgetPlaybackCommand) -> Bool {
+        playbackController?.handleWidgetPlaybackCommand(command) ?? false
     }
 }

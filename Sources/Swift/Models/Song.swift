@@ -10,6 +10,15 @@ import AppKit
 import Observation
 import Combine
 
+enum SongArchiveDecoding {
+    enum AllowFeedbackRepresentation {
+        case primitiveBool
+        case boxedNumber
+    }
+
+    @TaskLocal static var allowFeedbackRepresentation = AllowFeedbackRepresentation.primitiveBool
+}
+
 /// Represents a Pandora song with metadata and playback information.
 ///
 /// `Song` is the core model for representing music tracks in Hermes. It uses the `@Observable`
@@ -71,21 +80,26 @@ import Combine
 ///     print("Playing on: \(station.name)")
 /// }
 /// ```
+@objc(Song)
 @Observable
 final class Song: NSObject, Identifiable {
     // MARK: - Properties
     
     /// The artist name
+    @objc
     var artist: String
     
     /// The song title
+    @objc
     var title: String
     
     /// The album name
     /// The album name
+    @objc
     var album: String
     
     /// The album artwork URL string
+    @objc
     var art: String?
     
     /// The station ID this song belongs to
@@ -95,12 +109,15 @@ final class Song: NSObject, Identifiable {
     var stationToken: String?
     
     /// URL for album information
+    @objc
     var albumUrl: String?
     
     /// URL for artist information
+    @objc
     var artistUrl: String?
     
     /// URL for song/title information
+    @objc
     var titleUrl: String?
     
     /// Unique token identifying this song
@@ -150,6 +167,7 @@ final class Song: NSObject, Identifiable {
     /// Legacy NSNumber accessor for backward compatibility with NSCoding
     ///
     /// Provides compatibility with older saved data that used NSNumber for ratings.
+    @objc
     var nrating: NSNumber? {
         get { NSNumber(value: rating) }
         set { rating = newValue?.intValue ?? 0 }
@@ -245,7 +263,22 @@ final class Song: NSObject, Identifiable {
         self.titleUrl = coder.decodeObject(of: NSString.self, forKey: "titleUrl") as String?
         self.token = coder.decodeObject(of: NSString.self, forKey: "token") as String?
         self.trackGain = coder.decodeObject(of: NSString.self, forKey: "trackGain") as String?
-        self.allowFeedback = coder.decodeBool(forKey: "allowFeedback")
+        if coder.containsValue(forKey: "allowFeedback") {
+            switch SongArchiveDecoding.allowFeedbackRepresentation {
+            case .primitiveBool:
+                self.allowFeedback = coder.decodeBool(forKey: "allowFeedback")
+            case .boxedNumber:
+                guard let allowFeedback = coder.decodeObject(
+                    of: NSNumber.self,
+                    forKey: "allowFeedback"
+                ) else {
+                    return nil
+                }
+                self.allowFeedback = allowFeedback.boolValue
+            }
+        } else {
+            self.allowFeedback = false
+        }
         self.playDate = coder.decodeObject(of: NSDate.self, forKey: "playDate") as Date?
         super.init()
         setupRatingObserver()
@@ -299,12 +332,12 @@ final class Song: NSObject, Identifiable {
     
     /// Returns the station this song belongs to
     ///
-    /// Looks up the station from the global station registry using the song's `stationId`.
+    /// Looks up the station from the global station registry using the song's `stationToken`.
     ///
     /// - Returns: The associated `Station` object, or `nil` if no station is found
     @objc func station() -> Station? {
-        guard let stationId = stationId else { return nil }
-        return Station(forToken: stationId)
+        guard let stationToken = stationToken else { return nil }
+        return Station.station(forToken: stationToken)
     }
     
     // MARK: - Equality

@@ -25,17 +25,62 @@ extension PandoraClient {
     /// - Returns: true if request was sent
     func authenticate(_ user: String!, password: String!, request req: PandoraRequest?) -> Bool {
         guard let user = user, let password = password else { return false }
-        
-        return doUserLogin(username: user, password: password) { [weak self] dict in
-            guard let self = self else { return }
+
+        let authenticationGeneration = beginManualCredentialAuthentication()
+        return authenticateWithoutCredentialRecoveryCoordination(
+            user,
+            password: password,
+            request: req,
+            authenticationGeneration: authenticationGeneration
+        )
+    }
+
+    internal func authenticateRecoveredCredentials(
+        _ user: String,
+        password: String,
+        request: PandoraRequest,
+        token: PandoraCredentialRecoveryToken
+    ) -> Bool? {
+        guard let authenticationGeneration = beginAutomaticCredentialAuthentication(token: token) else {
+            return nil
+        }
+        return authenticateWithoutCredentialRecoveryCoordination(
+            user,
+            password: password,
+            request: request,
+            authenticationGeneration: authenticationGeneration
+        )
+    }
+
+    private func authenticateWithoutCredentialRecoveryCoordination(
+        _ user: String,
+        password: String,
+        request req: PandoraRequest?,
+        authenticationGeneration: UInt64
+    ) -> Bool {
+        let started = doUserLogin(
+            username: user,
+            password: password,
+            authenticationGeneration: authenticationGeneration
+        ) { [weak self] _ in
+            guard let self,
+                  self.completeCredentialAuthenticationIfCurrent(authenticationGeneration) else {
+                return
+            }
             
             // Only send the pandoraDidAuthenticate notification if there is no request to retry
             if req == nil {
-                self.postNotification("PandoraDidAuthenticateNotification")
+                self.postNotification(
+                    "PandoraDidAuthenticateNotification",
+                    authenticationGeneration: authenticationGeneration
+                )
             } else if let req = req {
                 NSLog("Retrying request...")
                 guard let newRequest = req.copy() as? PandoraRequest else {
-                    self.postAuthenticationError("Failed to retry Pandora request after authentication.")
+                    self.postAuthenticationError(
+                        "Failed to retry Pandora request after authentication.",
+                        authenticationGeneration: authenticationGeneration
+                    )
                     return
                 }
                 
@@ -49,19 +94,40 @@ extension PandoraClient {
                 newRequest.userId = self.userId ?? ""
                 newRequest.authToken = self.userAuthToken ?? ""
                 newRequest.partnerId = self.partnerId ?? ""
+                newRequest.authenticationGeneration = authenticationGeneration
                 
                 _ = self.sendRequest(newRequest)
             }
         }
+        if !started {
+            finishCredentialAuthentication(authenticationGeneration)
+        }
+        return started
     }
     
     /// Perform user login
-    internal func doUserLogin(username: String, password: String, callback: @escaping ([String: Any]) -> Void) -> Bool {
+    internal func doUserLogin(
+        username: String,
+        password: String,
+        authenticationGeneration: UInt64,
+        callback: @escaping ([String: Any]) -> Void
+    ) -> Bool {
+        guard isAuthenticationGenerationCurrent(authenticationGeneration) else {
+            return false
+        }
         authLogger.info("Starting user login: username=\(username, privacy: .private(mask: .hash))")
         if partnerId == nil {
             // Get partner ID then reinvoke this method
-            return doPartnerLogin { [weak self] in
-                _ = self?.doUserLogin(username: username, password: password, callback: callback)
+            return doPartnerLogin(authenticationGeneration: authenticationGeneration) { [weak self] in
+                guard let self else { return }
+                if !self.doUserLogin(
+                    username: username,
+                    password: password,
+                    authenticationGeneration: authenticationGeneration,
+                    callback: callback
+                ) {
+                    self.finishCredentialAuthentication(authenticationGeneration)
+                }
             }
         }
         
@@ -77,48 +143,82 @@ extension PandoraClient {
         loginRequest.method = "auth.userLogin"
         loginRequest.partnerId = partnerId ?? ""
         loginRequest.authToken = partnerAuthToken ?? ""
+        loginRequest.authenticationGeneration = authenticationGeneration
         
         loginRequest.callback = { [weak self] respDict in
-            guard let self = self else { return }
-
+            guard let self else { return }
             guard let result = respDict["result"] as? [String: Any] else {
                 authLogger.error("User login: response missing 'result' key")
-                self.postAuthenticationError("Pandora login response was missing user data.")
+                self.postAuthenticationError(
+                    "Pandora login response was missing user data.",
+                    authenticationGeneration: authenticationGeneration
+                )
                 return
             }
-            
-            self.userAuthToken = (result["userAuthToken"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            self.userId = (result["userId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            var shouldRelogin = false
+            var missingTokens = false
+            let applied = self.performIfAuthenticationGenerationCurrent(
+                authenticationGeneration
+            ) {
+                self.userAuthToken = (result["userAuthToken"] as? String)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                self.userId = (result["userId"] as? String)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
 
-            guard self.userAuthToken?.isEmpty == false,
-                  self.userId?.isEmpty == false else {
-                self.postAuthenticationError("Pandora login response was missing authentication tokens.")
+                guard self.userAuthToken?.isEmpty == false,
+                      self.userId?.isEmpty == false else {
+                    missingTokens = true
+                    return
+                }
+
+                if let subscriberStatus = result["isSubscriber"] as? NSNumber {
+                    self.cachedSubscriberStatus = subscriberStatus
+                } else {
+                    NSLog("Warning: no key isSubscriber, assuming non-subscriber.")
+                    self.cachedSubscriberStatus = NSNumber(value: false)
+                }
+                NSLog("Subscriber status: \(self.cachedSubscriberStatus ?? 0)")
+
+                if let deviceDict = self.device,
+                   let deviceUsername = deviceDict["username"] as? String,
+                   self.cachedSubscriberStatus?.boolValue == true &&
+                    deviceUsername != "pandora one" {
+                    shouldRelogin = true
+                    self.device = PandoraDevice.desktop.toDictionary()
+                    self.resetAuthenticationState()
+                }
+            }
+            guard applied else {
                 return
             }
-            
-            if let subscriberStatus = result["isSubscriber"] as? NSNumber {
-                self.cachedSubscriberStatus = subscriberStatus
-            } else {
-                NSLog("Warning: no key isSubscriber, assuming non-subscriber.")
-                self.cachedSubscriberStatus = NSNumber(value: false)
+
+            if missingTokens {
+                authLogger.error("User login: response missing userAuthToken or userId")
+                self.postAuthenticationError(
+                    "Pandora login response was missing authentication tokens.",
+                    authenticationGeneration: authenticationGeneration
+                )
+                return
             }
-            NSLog("Subscriber status: \(self.cachedSubscriberStatus ?? 0)")
-            
-            // Check if subscriber and need to re-login with desktop device
-            if let deviceDict = self.device,
-               let deviceUsername = deviceDict["username"] as? String,
-               self.cachedSubscriberStatus?.boolValue == true && deviceUsername != "pandora one" {
+
+            if shouldRelogin {
                 NSLog("Subscriber detected, re-logging-in...")
-                self.device = PandoraDevice.desktop.toDictionary()
-                self.logoutNoNotify()
-                if !self.doUserLogin(username: username, password: password, callback: callback) {
-                    self.postAuthenticationError("Failed to re-authenticate Pandora subscriber account.")
+                if !self.doUserLogin(
+                    username: username,
+                    password: password,
+                    authenticationGeneration: authenticationGeneration,
+                    callback: callback
+                ) {
+                    self.postAuthenticationError(
+                        "Failed to re-authenticate Pandora subscriber account.",
+                        authenticationGeneration: authenticationGeneration
+                    )
                 }
                 return
             }
             
             authLogger.info("User login succeeded: username=\(username, privacy: .private(mask: .hash))")
-            NSLog("Logged in as \(username).")
+            NSLog("Logged in.")
             callback(respDict)
         }
         
@@ -126,12 +226,24 @@ extension PandoraClient {
     }
     
     /// Perform partner login to get sync time and partner auth token
-    internal func doPartnerLogin(callback: @escaping () -> Void) -> Bool {
+    internal func doPartnerLogin(
+        authenticationGeneration: UInt64,
+        callback: @escaping () -> Void
+    ) -> Bool {
+        var deviceDictionary: [AnyHashable: Any]?
+        guard performIfAuthenticationGenerationCurrent(
+            authenticationGeneration,
+            operation: {
+                startTime = UInt64(currentTime)
+                deviceDictionary = device
+            }
+        ) else {
+            return false
+        }
         authLogger.info("Starting partner login...")
         NSLog("Getting partner ID...")
-        startTime = UInt64(currentTime)
-        
-        guard let deviceDict = device else { return false }
+
+        guard let deviceDict = deviceDictionary else { return false }
         
         let request = PandoraRequest()
         request.request = [
@@ -143,63 +255,95 @@ extension PandoraClient {
         ]
         request.method = "auth.partnerLogin"
         request.encrypted = false
+        request.authenticationGeneration = authenticationGeneration
         
         request.callback = { [weak self] dict in
-            guard let self = self else { return }
-
+            guard let self else { return }
             guard let result = dict["result"] as? [String: Any] else {
                 NSLog("Partner login callback: No result in response")
-                self.postAuthenticationError("Pandora partner login response was missing data.")
-                return
-            }
-            
-            self.partnerAuthToken = (result["partnerAuthToken"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            self.partnerId = (result["partnerId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-
-            guard self.partnerAuthToken?.isEmpty == false,
-                  self.partnerId?.isEmpty == false else {
-                authLogger.error("Partner login missing tokens: partnerId=\(self.partnerId ?? "nil", privacy: .public) hasToken=\(self.partnerAuthToken?.isEmpty == false, privacy: .public)")
-                self.postAuthenticationError("Pandora partner login response was missing authentication tokens.")
+                self.postAuthenticationError(
+                    "Pandora partner login response was missing data.",
+                    authenticationGeneration: authenticationGeneration
+                )
                 return
             }
 
-            authLogger.info("Partner login succeeded: partnerId=\(self.partnerId ?? "nil", privacy: .public)")
-            NSLog("Partner login: partnerId=\(self.partnerId ?? "nil"), partnerAuthToken=\(self.partnerAuthToken ?? "nil")")
-            
-            if let syncTimeString = result["syncTime"] as? String,
-               let syncData = self.decryptString(syncTimeString) {
-                // The sync time is at offset 4 in the decrypted data
-                let bytes = [UInt8](syncData)
-                if bytes.count > 4 {
-                    // Extract only digit characters (ASCII 48-57 = '0'-'9')
-                    // This filters out padding and non-numeric bytes
-                    let digitBytes = bytes[4...].filter { $0 >= 48 && $0 <= 57 }
-                    
-                    if let syncString = String(bytes: digitBytes, encoding: .utf8), !syncString.isEmpty {
-                        self.syncTime = UInt64(syncString) ?? 0
+            var missingTokens = false
+            let applied = self.performIfAuthenticationGenerationCurrent(
+                authenticationGeneration
+            ) {
+                self.partnerAuthToken = (result["partnerAuthToken"] as? String)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                self.partnerId = (result["partnerId"] as? String)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+
+                guard self.partnerAuthToken?.isEmpty == false,
+                      self.partnerId?.isEmpty == false else {
+                    missingTokens = true
+                    return
+                }
+
+                authLogger.info("Partner login succeeded: partnerId=\(self.partnerId ?? "nil", privacy: .public)")
+
+                if let syncTimeString = result["syncTime"] as? String,
+                   let syncData = self.decryptString(syncTimeString) {
+                    let bytes = [UInt8](syncData)
+                    if bytes.count > 4 {
+                        let digitBytes = bytes[4...].filter { $0 >= 48 && $0 <= 57 }
+
+                        if let syncString = String(bytes: digitBytes, encoding: .utf8),
+                           !syncString.isEmpty {
+                            self.syncTime = UInt64(syncString) ?? 0
+                        }
                     }
                 }
+
+                NSLog("Partner login: startTime set to \(self.currentTime)")
+            }
+            guard applied else {
+                return
+            }
+
+            if missingTokens {
+                authLogger.error("Partner login missing tokens: partnerId=\(self.partnerId ?? "nil", privacy: .public) hasToken=\(self.partnerAuthToken?.isEmpty == false, privacy: .public)")
+                self.postAuthenticationError(
+                    "Pandora partner login response was missing authentication tokens.",
+                    authenticationGeneration: authenticationGeneration
+                )
+                return
             }
 
             guard self.syncTime > 0 else {
                 authLogger.error("Partner login: invalid sync time (syncTime=0 after parsing)")
-                self.postAuthenticationError("Pandora partner login response had an invalid sync time.")
+                self.postAuthenticationError(
+                    "Pandora partner login response had an invalid sync time.",
+                    authenticationGeneration: authenticationGeneration
+                )
                 return
             }
 
             authLogger.info("Partner login: syncTime=\(self.syncTime, privacy: .public) startTime=\(self.currentTime, privacy: .public)")
-            NSLog("Partner login: startTime set to \(self.currentTime)")
             callback()
         }
         
         return sendRequest(request)
     }
 
-    internal func postAuthenticationError(_ message: String) {
+    /// Post a UI-visible auth error so callers never wait on a silent failure.
+    /// When a generation is given, the in-flight credential authentication is
+    /// finished and the error is dropped if that generation has been superseded.
+    internal func postAuthenticationError(
+        _ message: String,
+        authenticationGeneration: UInt64? = nil
+    ) {
+        if let authenticationGeneration {
+            finishCredentialAuthentication(authenticationGeneration)
+        }
         postNotification(
             "PandoraDidErrorNotification",
             object: self,
-            userInfo: ["err": message]
+            userInfo: ["err": message],
+            authenticationGeneration: authenticationGeneration
         )
     }
     
@@ -221,6 +365,12 @@ extension PandoraClient {
     
     /// Log out without posting notification
     func logoutNoNotify() {
+        invalidateAutomaticCredentialRecovery {
+            resetAuthenticationState()
+        }
+    }
+
+    internal func resetAuthenticationState() {
         userAuthToken = nil
         partnerAuthToken = nil
         partnerId = nil

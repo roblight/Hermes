@@ -1,0 +1,4 @@
+// Copy this file to DebugSigning.local.xcconfig to use a locally installed
+// Apple Development signing identity for App Group-enabled Debug builds.
+CODE_SIGN_IDENTITY[sdk=macosx*] = Apple Development
+DEVELOPMENT_TEAM = 4D22XL743H

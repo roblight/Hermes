@@ -15,6 +15,7 @@ struct StationsListView: View {
     @Bindable var viewModel: StationsViewModel
     @Binding var selectedStation: Station?
     @Binding var sortOrder: StationsViewModel.SortOrder
+    var onStationSelected: ((Station) -> Void)? = nil
     @Environment(\.sidebarWidth) private var sidebarWidth
     
     private let thumbnailWidthThreshold: CGFloat = 240
@@ -32,7 +33,8 @@ struct StationsListView: View {
             onRowAppear: { station in
                 viewModel.artworkLoader.loadArtworkIfNeeded(for: station)
             },
-            onPlay: viewModel.playStation,
+            onDirectSelect: onStationSelected,
+            onPlay: playStation,
             onEdit: viewModel.editStation,
             onRename: viewModel.startRenameStation,
             onDelete: viewModel.confirmDeleteStation,
@@ -65,6 +67,14 @@ struct StationsListView: View {
             )
         }
     }
+
+    private func playStation(_ station: Station) {
+        if let onStationSelected {
+            onStationSelected(station)
+        } else {
+            viewModel.playStation(station)
+        }
+    }
 }
 
 // MARK: - Inner View (Pure Presentation)
@@ -75,6 +85,7 @@ private struct StationsListContent: View {
     let playingStationId: String?
     let showThumbnails: Bool
     let onRowAppear: (Station) -> Void
+    let onDirectSelect: ((Station) -> Void)?
     let onPlay: (Station) -> Void
     let onEdit: (Station) -> Void
     let onRename: (Station) -> Void
@@ -83,12 +94,7 @@ private struct StationsListContent: View {
     
     var body: some View {
         List(stations, id: \.id, selection: $selectedStation) { station in
-            StationRow(
-                station: station,
-                isPlaying: station.id == playingStationId,
-                showThumbnail: showThumbnails,
-                onAppear: onRowAppear
-            )
+            stationRow(for: station)
             .tag(station)
         }
         .listStyle(.sidebar)
@@ -107,6 +113,31 @@ private struct StationsListContent: View {
         }
         .refreshable {
             await onRefresh()
+        }
+    }
+
+    @ViewBuilder
+    private func stationRow(for station: Station) -> some View {
+        if let onDirectSelect {
+            Button {
+                onDirectSelect(station)
+            } label: {
+                StationRow(
+                    station: station,
+                    isPlaying: station.id == playingStationId,
+                    showThumbnail: showThumbnails,
+                    onAppear: onRowAppear
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(station.name)
+        } else {
+            StationRow(
+                station: station,
+                isPlaying: station.id == playingStationId,
+                showThumbnail: showThumbnails,
+                onAppear: onRowAppear
+            )
         }
     }
 }
@@ -139,6 +170,7 @@ struct StationRow: View {
                     }
                     Text(station.name)
                         .lineLimit(1)
+                        .foregroundStyle(Color(nsColor: .textColor))
                     
                     Spacer(minLength: 0)
                 }
@@ -276,6 +308,7 @@ private struct StationsListContentPreview: View {
                 playingStationId: "1",
                 showThumbnails: false,
                 onRowAppear: { _ in },
+                onDirectSelect: nil,
                 onPlay: { _ in },
                 onEdit: { _ in },
                 onRename: { _ in },

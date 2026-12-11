@@ -597,6 +597,10 @@ final class NotificationBridgePropertyTests: XCTestCase {
                 receivedError,
                 "Iteration \(iteration): Should not receive error notification on success"
             )
+            XCTAssertNil(
+                errorMessage,
+                "Iteration \(iteration): Should not receive an error message on success"
+            )
             
             authCancellable.cancel()
             errorCancellable.cancel()
@@ -774,7 +778,8 @@ final class NotificationBridgePropertyTests: XCTestCase {
         // **Validates: Requirements 6.3, 6.4**
         
         for iteration in 0..<100 {
-            let mock = MockPandora()
+            let notificationCenter = NotificationCenter()
+            let mock = MockPandora(notificationCenter: notificationCenter)
             
             // Configure for failure (no error, just false result)
             mock.fetchStationsResult = false
@@ -785,7 +790,7 @@ final class NotificationBridgePropertyTests: XCTestCase {
             let stationsExpectation = XCTestExpectation(description: "Stations notification")
             stationsExpectation.isInverted = true // Should NOT be fulfilled
             
-            let cancellable = NotificationCenter.default.publisher(for: Notification.Name("hermes.stations"))
+            let cancellable = notificationCenter.publisher(for: Notification.Name("hermes.stations"))
                 .sink { _ in
                     receivedStationsNotification = true
                     stationsExpectation.fulfill()
@@ -794,8 +799,10 @@ final class NotificationBridgePropertyTests: XCTestCase {
             // Perform operation that should fail
             let result = mock.fetchStations()
             
-            // Wait briefly to ensure no notification is posted
-            wait(for: [stationsExpectation], timeout: 0.5)
+            // A NotificationCenter publisher delivers synchronously. A short
+            // run-loop turn catches deferred delivery without making this
+            // 100-case property test exceed the test-host watchdog.
+            wait(for: [stationsExpectation], timeout: 0.05)
             
             XCTAssertFalse(
                 result,
@@ -810,6 +817,43 @@ final class NotificationBridgePropertyTests: XCTestCase {
         }
     }
     
+    /// Regression test: An unrelated stations notification must not satisfy
+    /// the failure-path assertion for a MockPandora operation.
+    func testProperty_NotificationsNotPostedOnFailureIgnoresUnrelatedStationsNotification() throws {
+        let mockNotificationCenter = NotificationCenter()
+        let mock = MockPandora(notificationCenter: mockNotificationCenter)
+        mock.fetchStationsResult = false
+        mock.fetchStationsError = nil
+
+        let stationsExpectation = XCTestExpectation(description: "Mock stations notification")
+        stationsExpectation.isInverted = true
+        let stationsCancellable = mockNotificationCenter.publisher(
+            for: Notification.Name("hermes.stations")
+        )
+        .sink { _ in
+            stationsExpectation.fulfill()
+        }
+
+        let foreignPostExpectation = XCTestExpectation(description: "Unrelated stations notification")
+        let foreignPostObserver = NotificationCenter.default.addObserver(
+            forName: Notification.Name("hermes.stations"),
+            object: nil,
+            queue: nil
+        ) { _ in
+            foreignPostExpectation.fulfill()
+        }
+
+        let result = mock.fetchStations()
+        NotificationCenter.default.post(name: Notification.Name("hermes.stations"), object: nil)
+        wait(for: [foreignPostExpectation], timeout: 1.0)
+        wait(for: [stationsExpectation], timeout: 0.1)
+
+        XCTAssertFalse(result)
+
+        NotificationCenter.default.removeObserver(foreignPostObserver)
+        stationsCancellable.cancel()
+    }
+
     /// Property test: Multiple notification subscribers receive notifications
     /// Tests that notifications are broadcast to all subscribers
     func testProperty_MultipleSubscribersReceiveNotifications() throws {

@@ -6,6 +6,7 @@
 //  Extends Playlist for audio playback integration
 //
 
+import AppKit
 import Foundation
 import Observation
 
@@ -17,6 +18,7 @@ import Observation
 /// including song management, rating, and Pandora API integration.
 ///
 /// Uses @Observable for automatic SwiftUI state tracking.
+@objc(Station)
 @Observable
 final class Station: Playlist, NSSecureCoding, Identifiable {
     
@@ -36,6 +38,7 @@ final class Station: Playlist, NSSecureCoding, Identifiable {
     var token: String = ""
     
     /// Station ID
+    @objc
     var stationId: String = ""
     
     /// Creation timestamp (milliseconds since epoch)
@@ -46,6 +49,9 @@ final class Station: Playlist, NSSecureCoding, Identifiable {
     
     /// Whether the station is shared
     var shared: Bool = false
+
+    /// AppleScript-facing read-only flag for a shared station.
+    @objc var isShared: Bool { shared }
     
     /// Whether the station can be renamed
     var allowRename: Bool = true
@@ -81,6 +87,35 @@ final class Station: Playlist, NSSecureCoding, Identifiable {
     
     /// Unique identifier for the station (uses stationId)
     var id: String { stationId }
+
+    // MARK: - AppleScript Support
+
+    /// Represents this station as the application's current-station property.
+    ///
+    /// Cocoa Scripting needs an object specifier to pass a station back to an
+    /// AppleScript client. The current station may be restored before the
+    /// station collection has finished loading, so use the property
+    /// specifier rather than an index into that collection.
+    override var objectSpecifier: NSScriptObjectSpecifier? {
+        guard let appDescription = NSScriptClassDescription(for: type(of: NSApp)) else {
+            return nil
+        }
+
+        if let index = NSApp.stations.firstIndex(where: { $0 === self }) {
+            return NSIndexSpecifier(
+                containerClassDescription: appDescription,
+                containerSpecifier: nil,
+                key: "stations",
+                index: index
+            )
+        }
+
+        return NSPropertySpecifier(
+            containerClassDescription: appDescription,
+            containerSpecifier: nil,
+            key: "currentStation"
+        )
+    }
     
     // MARK: - Computed Properties
     
@@ -302,6 +337,10 @@ final class Station: Playlist, NSSecureCoding, Identifiable {
         super.clearSongList()
         songs.removeAll()
     }
+
+    func setPlayingSongForTesting(_ song: Song) {
+        playingSong = song
+    }
     
     // MARK: - Notification Handlers
     
@@ -368,12 +407,21 @@ final class Station: Playlist, NSSecureCoding, Identifiable {
     
     /// Convenience initializer for looking up by token
     convenience init?(forToken token: String) {
-        guard Station.stationRegistry[token] != nil else {
+        guard let station = Station.station(forToken: token) else {
             return nil
         }
-        // Return nil - caller should use the static method instead
-        // This is just for compatibility with existing code
-        return nil
+        self.init()
+        name = station.name
+        self.token = station.token
+        stationId = station.stationId
+        created = station.created
+        lastPlayedTimestamp = station.lastPlayedTimestamp
+        shared = station.shared
+        allowRename = station.allowRename
+        allowAddMusic = station.allowAddMusic
+        isQuickMix = station.isQuickMix
+        artUrl = station.artUrl
+        genres = station.genres
     }
     
     /// Add a station to the registry

@@ -14,6 +14,7 @@ import AppKit
 import MediaPlayer
 import Combine
 import OSLog
+import WidgetKit
 
 // MARK: - PlaybackController
 
@@ -32,6 +33,11 @@ import OSLog
 /// ```
 @MainActor
 final class PlaybackController: ObservableObject {
+
+    private enum PlaybackChangeInitiator: Equatable {
+        case manual
+        case systemEvent
+    }
     
     // MARK: - Logger
     
@@ -40,7 +46,11 @@ final class PlaybackController: ObservableObject {
     // MARK: - Singleton
     
     /// Shared instance for production use
-    static let shared = PlaybackController()
+    static let shared = PlaybackController(
+        nowPlayingSnapshotStore: TestProcessDetection.isRunningTests
+            ? nil
+            : NowPlayingSnapshotStore.appGroupStore()
+    )
     
     // MARK: - Published Properties
     
@@ -81,10 +91,10 @@ final class PlaybackController: ObservableObject {
     /// The current song's album art image data
     private(set) var lastImg: NSData?
     
-    /// Whether playback was paused by screensaver
+    /// Whether Hermes paused playback for the current screensaver session
     var pausedByScreensaver: Bool = false
     
-    /// Whether playback was paused by screen lock
+    /// Whether Hermes paused playback for the current screen lock session
     var pausedByScreenLock: Bool = false
     
     /// Media remote command center for system media controls
@@ -101,16 +111,38 @@ final class PlaybackController: ObservableObject {
     // MARK: - Private Properties
     
     private let userDefaults: UserDefaults
+    private let playbackStateStore: PlaybackStateStoring
+    private let nowPlayingSnapshotStore: NowPlayingSnapshotStore?
+    private let systemEventNotificationSource: SystemEventNotificationSource
+    private let pandoraProvider: @MainActor () -> PandoraProtocol?
+    private let songFeedbackService: SongFeedbackService
     private var progressUpdateTimer: Timer?
     private var scrobbleSent: Bool = false
     private var lastImgSrc: String?
     private var networkRecoveryCancellable: AnyCancellable?
     private var wasPlayingBeforeNetworkLoss: Bool = false
+    private var screensaverIsActive: Bool = false
+    private var screenLockIsActive: Bool = false
+    private var pendingSystemEventResume: Bool = false
+    var canResumeAfterScreensaverPause: Bool = false
+    var canResumeAfterScreenLockPause: Bool = false
     
     // MARK: - Initialization
     
-    init(userDefaults: UserDefaults = .standard) {
+    init(
+        userDefaults: UserDefaults = .standard,
+        playbackStateStore: PlaybackStateStoring? = nil,
+        nowPlayingSnapshotStore: NowPlayingSnapshotStore? = nil,
+        systemEventNotificationSource: SystemEventNotificationSource =
+            DistributedSystemEventNotificationSource(),
+        pandoraProvider: @escaping @MainActor () -> PandoraProtocol? = { AppState.shared.pandora }
+    ) {
         self.userDefaults = userDefaults
+        self.playbackStateStore = playbackStateStore ?? PlaybackStateStore(userDefaults: userDefaults)
+        self.nowPlayingSnapshotStore = nowPlayingSnapshotStore
+        self.systemEventNotificationSource = systemEventNotificationSource
+        self.pandoraProvider = pandoraProvider
+        self.songFeedbackService = SongFeedbackService(pandoraProvider: pandoraProvider)
         
         // Initialize volume from UserDefaults
         let saved = userDefaults.integer(forKey: UserDefaultsKeys.volume)
@@ -123,7 +155,7 @@ final class PlaybackController: ObservableObject {
     
     deinit {
         NotificationCenter.default.removeObserver(self)
-        DistributedNotificationCenter.default().removeObserver(self)
+        systemEventNotificationSource.removeObserver(self)
         progressUpdateTimer?.invalidate()
         networkRecoveryCancellable?.cancel()
     }
@@ -205,41 +237,40 @@ extension PlaybackController {
             object: NSApp
         )
         
-        // Screensaver and screen lock notifications
-        let distCenter = DistributedNotificationCenter.default()
-        
-        distCenter.addObserver(
-            self,
-            selector: #selector(pauseOnScreensaverStart(_:)),
-            name: .screensaverDidStart,
-            object: nil
-        )
-        
-        distCenter.addObserver(
-            self,
-            selector: #selector(playOnScreensaverStop(_:)),
-            name: .screensaverDidStop,
-            object: nil
-        )
-        
-        distCenter.addObserver(
-            self,
-            selector: #selector(pauseOnScreenLock(_:)),
-            name: .screenIsLocked,
-            object: nil
-        )
-        
-        distCenter.addObserver(
-            self,
-            selector: #selector(playOnScreenUnlock(_:)),
-            name: .screenIsUnlocked,
-            object: nil
-        )
-        
+        setupSystemEventObservers()
+
         // Set up media key handling
         setupMediaKeys()
+
+        updateNowPlayingInfo()
         
         logger.info("PlaybackController setup complete")
+    }
+
+    func setupSystemEventObservers() {
+        systemEventNotificationSource.addObserver(
+            self,
+            selector: #selector(pauseOnScreensaverStart(_:)),
+            name: .screensaverDidStart
+        )
+        
+        systemEventNotificationSource.addObserver(
+            self,
+            selector: #selector(playOnScreensaverStop(_:)),
+            name: .screensaverDidStop
+        )
+        
+        systemEventNotificationSource.addObserver(
+            self,
+            selector: #selector(pauseOnScreenLock(_:)),
+            name: .screenIsLocked
+        )
+        
+        systemEventNotificationSource.addObserver(
+            self,
+            selector: #selector(playOnScreenUnlock(_:)),
+            name: .screenIsUnlocked
+        )
     }
     
     /// Prepare for first use (already handled in init)
@@ -375,6 +406,8 @@ extension PlaybackController {
     /// playbackController.playStation(nil)
     /// ```
     func playStation(_ station: Station?) {
+        invalidateSystemEventPauseOwnership()
+
         if playing?.stationId == station?.stationId {
             return
         }
@@ -389,22 +422,14 @@ extension PlaybackController {
         playing = station
         
         guard let station = station else {
-            userDefaults.removeObject(forKey: UserDefaultsKeys.lastStation)
+            playbackStateStore.clearSelection()
             lastImgSrc = nil
             postStateChange()
+            updateNowPlayingInfo()
             return
         }
         
-        userDefaults.set(station.stationId, forKey: UserDefaultsKeys.lastStation)
-        
-        // Track when this station was last played
-        let timestamp = Date().timeIntervalSince1970
-        station.lastPlayedTimestamp = timestamp
-        
-        // Persist timestamp to UserDefaults for all stations
-        var timestamps = userDefaults.dictionary(forKey: UserDefaultsKeys.stationPlayTimestamps) as? [String: TimeInterval] ?? [:]
-        timestamps[station.stationId] = timestamp
-        userDefaults.set(timestamps, forKey: UserDefaultsKeys.stationPlayTimestamps)
+        playbackStateStore.recordSelection(station)
         
         station.play()
         
@@ -418,10 +443,7 @@ extension PlaybackController {
     /// Use this when logging out or resetting the application.
     func reset() {
         playStation(nil)
-        
-        if let path = stateDirectory("station.savestate") {
-            try? FileManager.default.removeItem(atPath: path)
-        }
+        playbackStateStore.deleteSavedState()
     }
     
     /// Saves the current playback state to disk
@@ -432,38 +454,39 @@ extension PlaybackController {
     /// - Returns: `true` if the state was saved successfully, `false` otherwise
     @discardableResult
     func saveState() -> Bool {
-        guard let path = stateDirectory("station.savestate"),
-              let station = playing else {
-            return false
-        }
-        
-        do {
-            let data = try NSKeyedArchiver.archivedData(withRootObject: station, requiringSecureCoding: true)
-            try data.write(to: URL(fileURLWithPath: path))
-            return true
-        } catch {
-            NSLog("Failed to save state: \(error)")
-            return false
-        }
-    }
-    
-    /// Get the state directory path for a file
-    private func stateDirectory(_ file: String) -> String? {
-        let fileManager = FileManager.default
-        let folder = NSString(string: "~/Library/Application Support/Hermes/").expandingTildeInPath
-        
-        var isDirectory: ObjCBool = false
-        if !fileManager.fileExists(atPath: folder, isDirectory: &isDirectory) {
-            try? fileManager.createDirectory(atPath: folder, withIntermediateDirectories: true, attributes: nil)
-        }
-        
-        return (folder as NSString).appendingPathComponent(file)
+        playbackStateStore.save(station: playing)
     }
 }
 
 // MARK: - Playback Controls
 
 extension PlaybackController {
+    @discardableResult
+    func handleWidgetPlaybackCommand(_ command: WidgetPlaybackCommand) -> Bool {
+        let handled: Bool
+
+        switch command {
+        case .play:
+            handled = play()
+        case .pause:
+            handled = pause()
+        case .next:
+            guard playing != nil else { return false }
+            next()
+            handled = true
+        case .thumbsUp:
+            guard playing?.playingSong != nil else { return false }
+            likeCurrent()
+            handled = true
+        case .thumbsDown:
+            guard playing?.playingSong != nil else { return false }
+            dislikeCurrent()
+            handled = true
+        }
+
+        updateNowPlayingInfo()
+        return handled
+    }
     
     /// Starts or resumes playback of the current station
     ///
@@ -472,12 +495,22 @@ extension PlaybackController {
     /// - Returns: `true` if playback was started, `false` otherwise
     @discardableResult
     func play() -> Bool {
+        play(initiatedBy: .manual)
+    }
+
+    @discardableResult
+    private func play(initiatedBy initiator: PlaybackChangeInitiator) -> Bool {
+        if initiator == .manual {
+            invalidateSystemEventPauseOwnership()
+        }
+
         guard let station = playing, !station.isPlaying() else {
             return false
         }
         
         station.play()
         postStateChange()
+        updateNowPlayingInfo()
         return true
     }
     
@@ -488,12 +521,22 @@ extension PlaybackController {
     /// - Returns: `true` if playback was paused, `false` otherwise
     @discardableResult
     func pause() -> Bool {
+        pause(initiatedBy: .manual)
+    }
+
+    @discardableResult
+    private func pause(initiatedBy initiator: PlaybackChangeInitiator) -> Bool {
+        if initiator == .manual {
+            invalidateSystemEventPauseOwnership()
+        }
+
         guard let station = playing, station.isPlaying() else {
             return false
         }
         
         station.pause()
         postStateChange()
+        updateNowPlayingInfo()
         return true
     }
     
@@ -501,8 +544,17 @@ extension PlaybackController {
     ///
     /// Unlike pause, stop clears the playback state entirely.
     func stop() {
+        stop(initiatedBy: .manual)
+    }
+
+    private func stop(initiatedBy initiator: PlaybackChangeInitiator) {
+        if initiator == .manual {
+            invalidateSystemEventPauseOwnership()
+        }
+
         playing?.stop()
         postStateChange()
+        updateNowPlayingInfo()
     }
     
     /// Toggles between play and pause states
@@ -510,12 +562,14 @@ extension PlaybackController {
     /// If the station is paused, it will resume playing.
     /// If the station is playing, it will pause.
     func playpause() {
+        invalidateSystemEventPauseOwnership()
+
         guard let station = playing else { return }
         
         if station.isPaused() {
-            play()
+            play(initiatedBy: .manual)
         } else {
-            pause()
+            pause(initiatedBy: .manual)
         }
     }
     
@@ -523,6 +577,8 @@ extension PlaybackController {
     ///
     /// Cancels any pending artwork downloads for the current song and advances to the next track.
     func next() {
+        invalidateSystemEventPauseOwnership()
+
         if let song = playing?.playingSong, let art = song.art {
             ImageCache.shared.cancel(art)
         }
@@ -554,34 +610,23 @@ extension PlaybackController {
     /// playbackController.rate(song, as: false)
     /// ```
     func rate(_ song: Song, as liked: Bool) {
-        // Check if the song's station is shared (can't rate shared station songs)
-        // Note: station() may return nil for history items - that's OK, we can still rate them
-        if let station = song.station(), station.shared {
+        // Refuse feedback for registered shared stations. Songs without a resolvable station,
+        // such as older history items without a station token, retain their existing behavior.
+        switch songFeedbackService.rate(
+            song,
+            as: liked,
+            songIsPlaying: playing?.playingSong === song
+        ) {
+        case .rejectedSharedStation:
             logger.debug("Cannot rate song on shared station")
             return
-        }
-        
-        var rating = liked ? 1 : -1
-        
-        // Toggle rating if already set
-        if song.nrating?.intValue == rating {
-            rating = 0
-        }
-        
-        let songIsPlaying = playing?.playingSong === song
-        
-        if rating == -1 {
-            _ = pandora?.rateSong(song, as: false)
-            if songIsPlaying {
+        case .rated(let shouldSkipSong):
+            if shouldSkipSong {
                 next()
             }
-        } else if rating == 0 {
-            _ = pandora?.deleteRating(song)
-        } else if rating == 1 {
-            _ = pandora?.rateSong(song, as: true)
+            postStateChange()
+            updateNowPlayingInfo()
         }
-        
-        postStateChange()
     }
     
     /// Likes the currently playing song
@@ -619,8 +664,7 @@ extension PlaybackController {
     
     /// Get the Pandora client
     private var pandora: PandoraProtocol? {
-        // Access AppState on main actor
-        return AppState.shared.pandora
+        pandoraProvider()
     }
 }
 
@@ -646,6 +690,13 @@ extension PlaybackController {
 // MARK: - Progress
 
 extension PlaybackController {
+
+    static func progressExceededStallTolerance(
+        progress: Double,
+        duration: Double
+    ) -> Bool {
+        duration > 0 && progress > duration + 2.0
+    }
     
     /// Start updating progress periodically
     @objc func startUpdatingProgress() {
@@ -675,7 +726,7 @@ extension PlaybackController {
         // tolerance, the stream is stalled (e.g. connection reset left the
         // AudioQueue clock running with no data). Clamp the reported value
         // and force-advance to the next song.
-        if dur > 0 && prog > dur + 2.0 {
+        if Self.progressExceededStallTolerance(progress: prog, duration: dur) {
             currentProgress = dur
             currentDuration = dur
             
@@ -791,37 +842,79 @@ extension PlaybackController {
 extension PlaybackController {
     
     @objc private func pauseOnScreensaverStart(_ notification: Notification) {
+        screensaverIsActive = true
+
         guard userDefaults.bool(forKey: UserDefaultsKeys.pauseOnScreensaverStart) else { return }
         
-        if pause() {
+        if pause(initiatedBy: .systemEvent) {
             pausedByScreensaver = true
+            canResumeAfterScreensaverPause = userDefaults.bool(
+                forKey: UserDefaultsKeys.playOnScreensaverStop
+            )
         }
     }
     
     @objc private func playOnScreensaverStop(_ notification: Notification) {
-        guard userDefaults.bool(forKey: UserDefaultsKeys.playOnScreensaverStop) else { return }
-        
-        if pausedByScreensaver {
-            play()
+        screensaverIsActive = false
+
+        if pausedByScreensaver &&
+            canResumeAfterScreensaverPause &&
+            userDefaults.bool(forKey: UserDefaultsKeys.playOnScreensaverStop) {
+            pendingSystemEventResume = true
         }
         pausedByScreensaver = false
+        canResumeAfterScreensaverPause = false
+
+        resumeAfterSystemEventsEnd()
     }
     
     @objc private func pauseOnScreenLock(_ notification: Notification) {
+        screenLockIsActive = true
+
         guard userDefaults.bool(forKey: UserDefaultsKeys.pauseOnScreenLock) else { return }
         
-        if pause() {
+        if pause(initiatedBy: .systemEvent) {
             pausedByScreenLock = true
+            canResumeAfterScreenLockPause = userDefaults.bool(
+                forKey: UserDefaultsKeys.playOnScreenUnlock
+            )
         }
     }
     
     @objc private func playOnScreenUnlock(_ notification: Notification) {
-        guard userDefaults.bool(forKey: UserDefaultsKeys.playOnScreenUnlock) else { return }
-        
-        if pausedByScreenLock {
-            play()
+        screenLockIsActive = false
+
+        if pausedByScreenLock &&
+            canResumeAfterScreenLockPause &&
+            userDefaults.bool(forKey: UserDefaultsKeys.playOnScreenUnlock) {
+            pendingSystemEventResume = true
         }
         pausedByScreenLock = false
+        canResumeAfterScreenLockPause = false
+
+        resumeAfterSystemEventsEnd()
+    }
+
+    private func invalidateSystemEventPauseOwnership() {
+        pausedByScreensaver = false
+        pausedByScreenLock = false
+        pendingSystemEventResume = false
+        canResumeAfterScreensaverPause = false
+        canResumeAfterScreenLockPause = false
+    }
+
+    private func resumeAfterSystemEventsEnd() {
+        guard !screensaverIsActive, !screenLockIsActive else { return }
+        guard pendingSystemEventResume else { return }
+
+        pendingSystemEventResume = false
+        play(initiatedBy: .systemEvent)
+    }
+}
+
+extension PlaybackController {
+    func selectStationForSystemEventTesting(_ station: Station) {
+        playing = station
     }
 }
 
@@ -831,8 +924,11 @@ extension PlaybackController {
     
     /// Update the Now Playing info center with current song info
     private func updateNowPlayingInfo() {
-        guard let song = playing?.playingSong else {
+        guard let station = playing,
+              !station.isIdle(),
+              let song = station.playingSong else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            writeIdleNowPlayingSnapshot()
             return
         }
         
@@ -858,6 +954,62 @@ extension PlaybackController {
         }
         
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        writeNowPlayingSnapshot(for: song)
+    }
+
+    private func writeNowPlayingSnapshot(for song: Song) {
+        guard let nowPlayingSnapshotStore else { return }
+
+        let duration = max(playing?.duration() ?? currentDuration, 0)
+        let elapsedTime = min(
+            max(playing?.progress() ?? currentProgress, 0),
+            duration
+        )
+        let playbackState: NowPlayingPlaybackState = (playing?.isPlaying() ?? false)
+            ? .playing
+            : .paused
+        let playbackStartDate = duration > 0
+            ? Date().addingTimeInterval(-elapsedTime)
+            : nil
+        let snapshot = NowPlayingSnapshot(
+            title: song.title,
+            artist: song.artist,
+            album: song.album,
+            stationName: playing?.name ?? "",
+            playbackState: playbackState,
+            rating: song.rating,
+            duration: duration,
+            elapsedTime: elapsedTime,
+            playbackStartDate: playbackStartDate,
+            artworkFilename: nil
+        )
+
+        do {
+            try nowPlayingSnapshotStore.write(
+                snapshot: snapshot,
+                artworkData: lastImg as Data?
+            )
+            WidgetCenter.shared.reloadTimelines(ofKind: NowPlayingWidgetConfiguration.kind)
+            ControlCenter.shared.reloadControls(
+                ofKind: NowPlayingWidgetConfiguration.playbackControlKind
+            )
+        } catch {
+            logger.error("Could not write now-playing widget snapshot: \(error.localizedDescription)")
+        }
+    }
+
+    private func writeIdleNowPlayingSnapshot() {
+        guard let nowPlayingSnapshotStore else { return }
+
+        do {
+            try nowPlayingSnapshotStore.writeIdleSnapshot()
+            WidgetCenter.shared.reloadTimelines(ofKind: NowPlayingWidgetConfiguration.kind)
+            ControlCenter.shared.reloadControls(
+                ofKind: NowPlayingWidgetConfiguration.playbackControlKind
+            )
+        } catch {
+            logger.error("Could not clear now-playing widget snapshot: \(error.localizedDescription)")
+        }
     }
 }
 

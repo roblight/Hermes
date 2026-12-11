@@ -5,7 +5,349 @@
 //  Menu bar extra icon and dropdown content
 //
 
+import AppKit
+import Observation
 import SwiftUI
+
+@MainActor
+final class MainWindowPresenter {
+    static let shared = MainWindowPresenter()
+
+    private var openMainWindow: (() -> Void)?
+
+    private init() {}
+
+    func register(openWindow: OpenWindowAction) {
+        openMainWindow = {
+            openWindow(id: WindowID.main)
+        }
+    }
+
+    func revealMainWindow() -> Bool {
+        if let window = mainWindow() {
+            bringToFront(window)
+            return true
+        }
+
+        guard let openMainWindow else {
+            return false
+        }
+
+        if NSApp.activationPolicy() == .accessory {
+            NSApp.setActivationPolicy(.regular)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        openMainWindow()
+        DispatchQueue.main.async { [weak self] in
+            if let window = self?.mainWindow() {
+                self?.bringToFront(window)
+            }
+        }
+        return true
+    }
+
+    private func mainWindow() -> NSWindow? {
+        NSApp.windows.first {
+            $0.identifier?.rawValue == "main" || $0.title == "Hermes"
+        }
+    }
+
+    private func bringToFront(_ window: NSWindow) {
+        if NSApp.activationPolicy() == .accessory {
+            NSApp.setActivationPolicy(.regular)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+}
+
+@MainActor
+@Observable
+final class MenuExtraStationSidebarState {
+    private(set) var isPresented = false
+
+    @ObservationIgnored
+    var onDismiss: (() -> Void)?
+
+    @ObservationIgnored
+    weak var hostWindow: NSWindow?
+
+    func toggle() {
+        isPresented ? dismiss() : present()
+    }
+
+    func present() {
+        isPresented = true
+    }
+
+    func dismiss() {
+        guard isPresented else { return }
+        isPresented = false
+        onDismiss?()
+    }
+
+    func select(_ station: Station, onSelect: (Station) -> Void) {
+        onSelect(station)
+        dismiss()
+    }
+}
+
+@MainActor
+final class MenuExtraStationSidebarPresenter {
+    static let shared = MenuExtraStationSidebarPresenter()
+
+    private let preferredWidth: CGFloat = 280
+    private let minimumWidth: CGFloat = 180
+    private var panel: NSPanel?
+    private var hostWindowObservers: [NSObjectProtocol] = []
+
+    private init() {}
+
+    func toggle(
+        state: MenuExtraStationSidebarState,
+        stationsViewModel: StationsViewModel
+    ) {
+        if state.isPresented {
+            state.dismiss()
+            return
+        }
+
+        guard let hostWindow = state.hostWindow else {
+            return
+        }
+
+        let panel = panel ?? makePanel()
+        self.panel = panel
+        let frame = panelFrame(attachedTo: hostWindow)
+        panel.contentView = NSHostingView(
+            rootView: MenuExtraStationSidebar(
+                state: state,
+                stationsViewModel: stationsViewModel
+            )
+        )
+        panel.contentView?.autoresizingMask = [.width, .height]
+        panel.setFrame(frame, display: false)
+        if panel.parent !== hostWindow {
+            panel.parent?.removeChildWindow(panel)
+            hostWindow.addChildWindow(panel, ordered: .above)
+        }
+        observe(hostWindow)
+        panel.orderFront(nil)
+        state.onDismiss = { [weak self] in
+            self?.hidePanel()
+        }
+        state.present()
+    }
+
+    private func makePanel() -> NSPanel {
+        let panel = NSPanel(
+            contentRect: .zero,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isFloatingPanel = true
+        panel.level = .popUpMenu
+        panel.collectionBehavior = [.transient, .fullScreenAuxiliary]
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = true
+        panel.becomesKeyOnlyIfNeeded = true
+        return panel
+    }
+
+    private func hidePanel() {
+        guard let panel else { return }
+        removeHostWindowObservers()
+        panel.parent?.removeChildWindow(panel)
+        panel.orderOut(nil)
+    }
+
+    private func observe(_ hostWindow: NSWindow) {
+        removeHostWindowObservers()
+        let center = NotificationCenter.default
+        hostWindowObservers = [
+            center.addObserver(
+                forName: NSWindow.didResizeNotification,
+                object: hostWindow,
+                queue: .main
+            ) { [weak self, weak hostWindow] _ in
+                Task { @MainActor [weak self, weak hostWindow] in
+                    guard let self, let hostWindow else { return }
+                    self.updatePanelFrame(attachedTo: hostWindow)
+                }
+            },
+            center.addObserver(
+                forName: NSWindow.didMoveNotification,
+                object: hostWindow,
+                queue: .main
+            ) { [weak self, weak hostWindow] _ in
+                Task { @MainActor [weak self, weak hostWindow] in
+                    guard let self, let hostWindow else { return }
+                    self.updatePanelFrame(attachedTo: hostWindow)
+                }
+            }
+        ]
+    }
+
+    private func removeHostWindowObservers() {
+        let center = NotificationCenter.default
+        hostWindowObservers.forEach(center.removeObserver)
+        hostWindowObservers.removeAll()
+    }
+
+    private func updatePanelFrame(attachedTo hostWindow: NSWindow) {
+        panel?.setFrame(panelFrame(attachedTo: hostWindow), display: true)
+    }
+
+    private func panelFrame(attachedTo hostWindow: NSWindow) -> NSRect {
+        let visibleFrame = hostWindow.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? hostWindow.frame
+        return MenuExtraStationSidebarLayout.panelFrame(
+            hostFrame: hostWindow.frame,
+            visibleFrame: visibleFrame,
+            preferredWidth: preferredWidth,
+            minimumWidth: minimumWidth
+        )
+    }
+}
+
+enum MenuExtraStationSidebarLayout {
+    static let verticalInset: CGFloat = 16
+    static let cornerRadius: CGFloat = 16
+
+    static func panelFrame(
+        hostFrame: NSRect,
+        visibleFrame: NSRect,
+        preferredWidth: CGFloat,
+        minimumWidth: CGFloat,
+        verticalInset: CGFloat = verticalInset
+    ) -> NSRect {
+        let leftSpace = hostFrame.minX - visibleFrame.minX
+        let rightSpace = visibleFrame.maxX - hostFrame.maxX
+        let availableWidth = max(leftSpace, rightSpace)
+        let width = min(preferredWidth, availableWidth)
+        let attachOnLeft = leftSpace >= minimumWidth || leftSpace >= rightSpace
+        let x = attachOnLeft ? hostFrame.minX - width : hostFrame.maxX
+        let appliedVerticalInset = min(verticalInset, hostFrame.height / 2)
+        return NSRect(
+            x: x,
+            y: hostFrame.minY + appliedVerticalInset,
+            width: width,
+            height: hostFrame.height - (appliedVerticalInset * 2)
+        )
+    }
+}
+
+private struct MenuExtraWindowReader: NSViewRepresentable {
+    let setHostWindow: (NSWindow) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        NSView(frame: .zero)
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        DispatchQueue.main.async {
+            if let window = view.window {
+                setHostWindow(window)
+            }
+        }
+    }
+}
+
+private struct MenuExtraStationSidebar: View {
+    @Bindable var state: MenuExtraStationSidebarState
+    @Bindable var stationsViewModel: StationsViewModel
+
+    @State private var selectedStation: Station?
+    @AppStorage(UserDefaultsKeys.sortStations) private var sortOrderRawValue: Int = 1
+
+    private var sortOrder: StationsViewModel.SortOrder {
+        get {
+            switch sortOrderRawValue {
+            case 0: return .name
+            case 2: return .recentlyPlayed
+            default: return .dateCreated
+            }
+        }
+        nonmutating set {
+            switch newValue {
+            case .name: sortOrderRawValue = 0
+            case .dateCreated: sortOrderRawValue = 1
+            case .recentlyPlayed: sortOrderRawValue = 2
+            }
+        }
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            VStack(spacing: 0) {
+                HStack {
+                    Text("Stations")
+                        .font(.headline)
+                    Spacer()
+                    Button {
+                        state.dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Close station sidebar")
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .foregroundStyle(.primary)
+                .contentOnGlass()
+
+                Divider()
+
+                StationsListView(
+                    viewModel: stationsViewModel,
+                    selectedStation: $selectedStation,
+                    sortOrder: Binding(
+                        get: { sortOrder },
+                        set: { sortOrder = $0 }
+                    ),
+                    onStationSelected: selectStation
+                )
+                .scrollContentBackground(.hidden)
+                .onChange(of: selectedStation) { _, station in
+                    if let station {
+                        selectStation(station)
+                    }
+                }
+            }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            .environment(\.sidebarWidth, geometry.size.width)
+            .glassEffect(
+                .regular,
+                in: RoundedRectangle(
+                    cornerRadius: MenuExtraStationSidebarLayout.cornerRadius,
+                    style: .continuous
+                )
+            )
+            .clipShape(
+                RoundedRectangle(
+                    cornerRadius: MenuExtraStationSidebarLayout.cornerRadius,
+                    style: .continuous
+                )
+            )
+        }
+        .onChange(of: stationsViewModel.selectedStationId) { _, stationId in
+            if let stationId,
+               selectedStation?.id != stationId {
+                selectedStation = stationsViewModel.stations.first { $0.id == stationId }
+            }
+        }
+    }
+
+    private func selectStation(_ station: Station) {
+        guard state.isPresented else { return }
+        state.select(station) { selectedStation in
+            stationsViewModel.selectedStationId = selectedStation.id
+            stationsViewModel.playStation(selectedStation)
+        }
+    }
+}
 
 // MARK: - Status Bar Icon
 
@@ -13,6 +355,7 @@ struct StatusBarIcon: View {
     // Use @Bindable to properly observe @Observable PlayerViewModel changes
     @Bindable var playerViewModel: PlayerViewModel
     @ObservedObject private var settings = SettingsManager.shared
+    @Environment(\.openWindow) private var openWindow
     
     var body: some View {
         HStack(spacing: 0) {
@@ -39,6 +382,9 @@ struct StatusBarIcon: View {
                 }
             }
         }
+        .onAppear {
+            MainWindowPresenter.shared.register(openWindow: openWindow)
+        }
     }
     
     @ViewBuilder
@@ -64,6 +410,7 @@ struct StatusBarWindowContent: View {
     @Bindable var stationsViewModel: StationsViewModel
     @Environment(\.openSettings) private var openSettings
     @Environment(\.openWindow) private var openWindow
+    @State private var stationSidebarState = MenuExtraStationSidebarState()
     
     private var currentStationName: String? {
         guard let playingId = stationsViewModel.playingStationId else { return nil }
@@ -91,6 +438,14 @@ struct StatusBarWindowContent: View {
             }
             .padding(12)
             .frame(width: 300)
+        }
+        .background(
+            MenuExtraWindowReader { window in
+                stationSidebarState.hostWindow = window
+            }
+        )
+        .onDisappear {
+            stationSidebarState.dismiss()
         }
     }
     
@@ -202,6 +557,23 @@ struct StatusBarWindowContent: View {
     
     private var appControlsSection: some View {
         VStack(spacing: 2) {
+            Button {
+                MenuExtraStationSidebarPresenter.shared.toggle(
+                    state: stationSidebarState,
+                    stationsViewModel: stationsViewModel
+                )
+            } label: {
+                Label(
+                    stationSidebarState.isPresented ? "Hide Stations" : "Show Stations",
+                    systemImage: "sidebar.left"
+                )
+            }
+            .buttonStyle(MenuItemButtonStyle())
+            .accessibilityLabel(
+                stationSidebarState.isPresented ? "Hide Stations" : "Show Stations"
+            )
+            .accessibilityIdentifier("menu-extra-stations-toggle")
+
             Button {
                 NSApp.activate(ignoringOtherApps: true)
                 // Find and bring forward existing main window instead of opening a new one
