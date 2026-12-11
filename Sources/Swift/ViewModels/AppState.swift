@@ -127,6 +127,9 @@ final class AppState {
 
     /// The section displayed when the sidebar is visible.
     var selectedSidebar: SidebarSelection = .stations
+
+    /// Incremented to ask the sidebar to focus its station search field.
+    var stationSearchFocusRequest: Int = 0
     
     /// Whether the user is authenticated with Pandora
     var isAuthenticated: Bool = false
@@ -566,6 +569,13 @@ final class AppState {
         isSidebarVisible.toggle()
     }
     
+    /// Shows the stations sidebar and asks it to focus the station search field.
+    func focusStationSearch() {
+        selectedSidebar = .stations
+        isSidebarVisible = true
+        stationSearchFocusRequest += 1
+    }
+
     /// Selects a sidebar section, closing the sidebar when its visible section is reselected.
     func selectSidebar(_ selection: SidebarSelection) {
         if isSidebarVisible && selectedSidebar == selection {

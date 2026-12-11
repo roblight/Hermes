@@ -214,10 +214,16 @@ final class StationsViewModel {
     }
     
     func sortedStations(by order: SortOrder) -> [Station] {
+        sortedStations(by: order, matching: searchText)
+    }
+
+    /// Stations whose names contain `query` (ignoring case and surrounding spaces), sorted by `order`.
+    func sortedStations(by order: SortOrder, matching query: String) -> [Station] {
         var result = stations
-        
-        if !searchText.isEmpty {
-            result = result.filter { $0.name.localizedCaseInsensitiveContains(searchText) }
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if !query.isEmpty {
+            result = result.filter { $0.name.localizedCaseInsensitiveContains(query) }
         }
         
         switch order {

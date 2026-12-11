@@ -116,6 +116,19 @@ struct StationsViewModelTests {
         #expect(filtered.contains { $0.name == "Classic Rock" })
     }
 
+    @Test("Search with an explicit query trims spaces and leaves searchText alone")
+    func testSearch_ExplicitQueryTrimsAndIgnoresSearchText() {
+        let rock = createMockStation(name: "Rock Station", id: "1")
+        let jazz = createMockStation(name: "Jazz Station", id: "2")
+        sut.stations = [rock, jazz]
+        sut.searchText = "jazz"
+
+        let filtered = sut.sortedStations(by: .name, matching: "  rock ")
+
+        #expect(filtered.map(\.name) == ["Rock Station"])
+        #expect(sut.sortedStations(by: .name, matching: "").count == 2, "An empty query lists every station")
+    }
+
     @Test("Search Case Insensitive")
 
     func testSearch_CaseInsensitive() {

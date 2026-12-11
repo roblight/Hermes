@@ -62,6 +62,14 @@ struct HermesApp: App {
                 .disabled(!appState.isAuthenticated)
             }
             
+            CommandGroup(after: .textEditing) {
+                Button("Find Station...") {
+                    appState.focusStationSearch()
+                }
+                .keyboardShortcut("f", modifiers: .command)
+                .disabled(!appState.isAuthenticated)
+            }
+
             CommandMenu("Pandora") {
                 Button(appState.playerViewModel.isPlaying ? "Pause" : "Play") {
                     appState.playerViewModel.playPause()

@@ -20,6 +20,7 @@ struct SidebarView: View {
     @State private var selectedStation: Station?
     @AppStorage(UserDefaultsKeys.sortStations) private var sortOrderRawValue: Int = 1 // Default to dateCreated
     @State private var sidebarWidth: CGFloat = 250
+    @FocusState private var isSearchFocused: Bool
     
     private var sortOrder: StationsViewModel.SortOrder {
         get {
@@ -43,6 +44,7 @@ struct SidebarView: View {
         GeometryReader { geometry in
             VStack(spacing: 0) {
                 if appState.selectedSidebar == .stations {
+                    searchField
                     sortControls
                 }
                 
@@ -89,6 +91,9 @@ struct SidebarView: View {
                 WindowTracker.shared.windowClosed("newStation")
             }
         }
+        .onChange(of: appState.stationSearchFocusRequest) { _, _ in
+            isSearchFocused = true
+        }
         .onChange(of: stationsViewModel.selectedStationId) { _, stationId in
             // Sync selection from view model (e.g., when restoring last played station)
             if let stationId = stationId,
@@ -99,6 +104,41 @@ struct SidebarView: View {
         }
     }
     
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+            TextField("Search stations", text: $stationsViewModel.searchText)
+                .textFieldStyle(.plain)
+                .focused($isSearchFocused)
+                .onExitCommand {
+                    stationsViewModel.searchText = ""
+                    isSearchFocused = false
+                }
+            if !stationsViewModel.searchText.isEmpty {
+                Button {
+                    stationsViewModel.searchText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Clear Search")
+                .accessibilityLabel("Clear Search")
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .padding(.horizontal, 8)
+        .padding(.top, 6)
+    }
+
+    private var noSearchResults: Bool {
+        !stationsViewModel.stations.isEmpty &&
+            stationsViewModel.sortedStations(by: sortOrder, matching: stationsViewModel.searchText).isEmpty
+    }
+
     private var sortControls: some View {
         HStack {
             Text("Sort by:")
@@ -141,8 +181,18 @@ struct SidebarView: View {
                     if station.id != stationsViewModel.playingStationId {
                         stationsViewModel.playStation(station)
                     }
-                }
+                },
+                filterText: stationsViewModel.searchText
             )
+            .overlay {
+                if noSearchResults {
+                    Text("No stations match \u{201C}\(stationsViewModel.searchText.trimmingCharacters(in: .whitespacesAndNewlines))\u{201D}")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding()
+                }
+            }
         case .history:
             HistoryListView(
                 viewModel: historyViewModel,

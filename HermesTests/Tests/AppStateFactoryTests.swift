@@ -343,6 +343,20 @@ struct AppStateFactoryTests {
         #expect(appState.selectedSidebar == .stations)
     }
 
+    @Test("Find Station opens the stations sidebar and requests search focus")
+    func findStationOpensStationsSidebarAndRequestsSearchFocus() {
+        let appState = AppState.test(pandora: MockPandora())
+        appState.selectSidebar(.history)
+        appState.toggleSidebarFromCommand()
+        let previousRequest = appState.stationSearchFocusRequest
+
+        appState.focusStationSearch()
+
+        #expect(appState.isSidebarVisible)
+        #expect(appState.selectedSidebar == .stations)
+        #expect(appState.stationSearchFocusRequest == previousRequest + 1)
+    }
+
     @Test("View menu command keeps sidebar toggle available")
     func viewMenuCommandKeepsSidebarToggleAvailable() {
         let appState = AppState.test(pandora: MockPandora())

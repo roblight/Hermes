@@ -16,6 +16,8 @@ struct StationsListView: View {
     @Binding var selectedStation: Station?
     @Binding var sortOrder: StationsViewModel.SortOrder
     var onStationSelected: ((Station) -> Void)? = nil
+    /// Only stations whose names contain this text are listed; empty lists all.
+    var filterText: String = ""
     @Environment(\.sidebarWidth) private var sidebarWidth
     
     private let thumbnailWidthThreshold: CGFloat = 240
@@ -26,7 +28,7 @@ struct StationsListView: View {
     
     var body: some View {
         StationsListContent(
-            stations: viewModel.sortedStations(by: sortOrder),
+            stations: viewModel.sortedStations(by: sortOrder, matching: filterText),
             selectedStation: $selectedStation,
             playingStationId: viewModel.playingStationId,
             showThumbnails: showThumbnails,
