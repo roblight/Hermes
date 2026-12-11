@@ -57,7 +57,7 @@ extension PandoraClient {
     
     /// Perform user login
     internal func doUserLogin(username: String, password: String, callback: @escaping ([String: Any]) -> Void) -> Bool {
-        authLogger.info("Starting user login: username=\(username, privacy: .public)")
+        authLogger.info("Starting user login: username=\(username, privacy: .private(mask: .hash))")
         if partnerId == nil {
             // Get partner ID then reinvoke this method
             return doPartnerLogin { [weak self] in
@@ -117,7 +117,7 @@ extension PandoraClient {
                 return
             }
             
-            authLogger.info("User login succeeded: username=\(username, privacy: .public)")
+            authLogger.info("User login succeeded: username=\(username, privacy: .private(mask: .hash))")
             NSLog("Logged in as \(username).")
             callback(respDict)
         }
