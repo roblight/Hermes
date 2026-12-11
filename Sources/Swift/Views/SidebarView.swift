@@ -133,7 +133,15 @@ struct SidebarView: View {
                 sortOrder: Binding(
                     get: { sortOrder },
                     set: { sortOrder = $0 }
-                )
+                ),
+                onStationSelected: { station in
+                    // A single click plays the station; clicking the one
+                    // already playing just selects it.
+                    selectedStation = station
+                    if station.id != stationsViewModel.playingStationId {
+                        stationsViewModel.playStation(station)
+                    }
+                }
             )
         case .history:
             HistoryListView(
