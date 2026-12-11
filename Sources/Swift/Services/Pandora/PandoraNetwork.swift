@@ -139,6 +139,13 @@ extension PandoraClient {
                     errorMessage = dict["message"] as? String
                     pandoraCode = dict["code"] as? Int
                     networkLogger.error("Pandora API error: method=\(request.method, privacy: .public) code=\(pandoraCode ?? -1, privacy: .public) message=\(errorMessage ?? "unknown", privacy: .public)")
+                    // Pandora's text for a rejected sign-in is often vague
+                    // ("An unexpected error occurred"), so say what happened.
+                    if request.method == "auth.userLogin",
+                       let code = pandoraCode,
+                       [invalidAuthToken, invalidPartnerLogin, invalidUsername, invalidPassword].contains(code) {
+                        errorMessage = "Incorrect email or password."
+                    }
                 }
             }
             
